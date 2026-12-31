@@ -1,0 +1,6 @@
+{
+  "name": "AY AI Assistant",
+  "description": "Personal AI assistant with an animated electric-blue orb, multi-turn chat in English, Hindi, and Hinglish, voice input and speech, image and document understanding, optional image generation, web search, memory controls, and bring-your-own API key management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

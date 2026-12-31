@@ -1,0 +1,783 @@
+package com.example.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.AppPrefs
+import com.example.core.AppThemeMode
+import com.example.core.AssistantLanguage
+import com.example.core.AssistantTone
+import com.example.core.WebSearchProvider
+import com.example.data.ai.AiStreamEvent
+import com.example.data.ai.ConnectionTestResult
+import com.example.data.files.FileAttachmentHelper
+import com.example.data.files.PreparedAttachment
+import com.example.data.local.ApiProviderEntity
+import com.example.data.local.AyDatabase
+import com.example.data.local.ConversationEntity
+import com.example.data.local.GeneratedImageEntity
+import com.example.data.local.MemoryCategory
+import com.example.data.local.MemoryEntity
+import com.example.data.local.MessageEntity
+import com.example.data.local.MessageRole
+import com.example.data.local.ProviderType
+import com.example.data.local.WebSource
+import com.example.data.repository.AyRepository
+import com.example.data.voice.VoiceManager
+import com.example.data.voice.VoiceUiState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class AppDestination(val title: String) {
+    CHAT("AY AI Assistant"),
+    IMAGE_STUDIO("Image Studio"),
+    MEMORY("Memory Vault"),
+    API_PROVIDERS("API Management"),
+    SETTINGS("Settings & Privacy"),
+    PLANS("Free & Roadmap")
+}
+
+sealed interface ImageStudioUiState {
+    data object Idle : ImageStudioUiState
+    data object Loading : ImageStudioUiState
+    data class Success(val image: GeneratedImageEntity) : ImageStudioUiState
+    data class Error(val message: String) : ImageStudioUiState
+}
+
+data class SettingsSnapshot(
+    val themeMode: AppThemeMode = AppThemeMode.DEEP_NAVY,
+    val language: AssistantLanguage = AssistantLanguage.AUTO,
+    val tone: AssistantTone = AssistantTone.BALANCED,
+    val memoryEnabled: Boolean = true,
+    val webSearchEnabled: Boolean = false,
+    val webSearchProvider: WebSearchProvider = WebSearchProvider.NONE,
+    val webSearchHasKey: Boolean = false,
+    val webSearchCx: String = "",
+    val webSearchReady: Boolean = false,
+    val ttsSpeechRate: Float = 1.0f,
+    val ttsVoiceName: String = ""
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        private const val TAG = "MainViewModel"
+    }
+
+    private val prefs = AppPrefs(application)
+    private val dao = AyDatabase.getInstance(application).ayDao()
+    private val repository = AyRepository(application, dao, prefs)
+    val voiceManager = VoiceManager(application)
+
+    private val _showSplash = MutableStateFlow(true)
+    val showSplash: StateFlow<Boolean> = _showSplash.asStateFlow()
+
+    private val _destination = MutableStateFlow(AppDestination.CHAT)
+    val destination: StateFlow<AppDestination> = _destination.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _activeConversationId = MutableStateFlow<Long?>(null)
+    val activeConversationId: StateFlow<Long?> = _activeConversationId.asStateFlow()
+
+    private val _composerText = MutableStateFlow("")
+    val composerText: StateFlow<String> = _composerText.asStateFlow()
+
+    private val _pendingAttachment = MutableStateFlow<PreparedAttachment?>(null)
+    val pendingAttachment: StateFlow<PreparedAttachment?> = _pendingAttachment.asStateFlow()
+
+    private val _isLoadingAttachment = MutableStateFlow(false)
+    val isLoadingAttachment: StateFlow<Boolean> = _isLoadingAttachment.asStateFlow()
+
+    private val _isGenerating = MutableStateFlow(false)
+    val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
+
+    private val _isSearchingWeb = MutableStateFlow(false)
+    val isSearchingWeb: StateFlow<Boolean> = _isSearchingWeb.asStateFlow()
+
+    private val _streamingText = MutableStateFlow("")
+    val streamingText: StateFlow<String> = _streamingText.asStateFlow()
+
+    private val _streamingModelName = MutableStateFlow("")
+    val streamingModelName: StateFlow<String> = _streamingModelName.asStateFlow()
+
+    private val _activeWebSources = MutableStateFlow<List<WebSource>>(emptyList())
+    val activeWebSources: StateFlow<List<WebSource>> = _activeWebSources.asStateFlow()
+
+    private val _settings = MutableStateFlow(readSettingsSnapshot())
+    val settings: StateFlow<SettingsSnapshot> = _settings.asStateFlow()
+
+    private val _testingProviderId = MutableStateFlow<Long?>(null)
+    val testingProviderId: StateFlow<Long?> = _testingProviderId.asStateFlow()
+
+    private val _imageStudioState = MutableStateFlow<ImageStudioUiState>(ImageStudioUiState.Idle)
+    val imageStudioState: StateFlow<ImageStudioUiState> = _imageStudioState.asStateFlow()
+
+    private val _imageEditBitmap = MutableStateFlow<Bitmap?>(null)
+    val imageEditBitmap: StateFlow<Bitmap?> = _imageEditBitmap.asStateFlow()
+
+    private val _imageEditLabel = MutableStateFlow("")
+    val imageEditLabel: StateFlow<String> = _imageEditLabel.asStateFlow()
+
+    private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    val voiceState: StateFlow<VoiceUiState> = voiceManager.state
+
+    val conversations: StateFlow<List<ConversationEntity>> = _searchQuery
+        .flatMapLatest { q -> repository.observeConversations(q) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeMessages: StateFlow<List<MessageEntity>> = _activeConversationId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList()) else repository.observeMessages(id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val memories: StateFlow<List<MemoryEntity>> = repository.observeMemories()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val providers: StateFlow<List<ApiProviderEntity>> = repository.observeProviders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val generatedImages: StateFlow<List<GeneratedImageEntity>> = repository.observeGeneratedImages()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private var generationJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            repository.ensureDefaultProviderSeeded()
+            voiceManager.applyTtsSettings(prefs.ttsSpeechRate, prefs.ttsVoiceName)
+        }
+    }
+
+    fun dismissSplash() {
+        _showSplash.value = false
+    }
+
+    fun navigateTo(dest: AppDestination) {
+        _destination.value = dest
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun updateComposerText(text: String) {
+        _composerText.value = text
+    }
+
+    fun startNewChat() {
+        stopGeneration()
+        voiceManager.stopSpeaking()
+        _activeConversationId.value = null
+        _composerText.value = ""
+        _pendingAttachment.value = null
+        _destination.value = AppDestination.CHAT
+    }
+
+    fun openConversation(id: Long) {
+        stopGeneration()
+        voiceManager.stopSpeaking()
+        _activeConversationId.value = id
+        _destination.value = AppDestination.CHAT
+    }
+
+    fun renameConversation(id: Long, newTitle: String) {
+        viewModelScope.launch {
+            repository.renameConversation(id, newTitle)
+            emitToast("Conversation renamed")
+        }
+    }
+
+    fun togglePinConversation(conversation: ConversationEntity) {
+        viewModelScope.launch {
+            repository.togglePinConversation(conversation)
+        }
+    }
+
+    fun deleteConversation(id: Long) {
+        viewModelScope.launch {
+            if (_activeConversationId.value == id) {
+                stopGeneration()
+                _activeConversationId.value = null
+            }
+            repository.deleteConversation(id)
+            emitToast("Conversation deleted")
+        }
+    }
+
+    fun clearActiveConversation() {
+        val convId = _activeConversationId.value ?: return
+        viewModelScope.launch {
+            stopGeneration()
+            voiceManager.stopSpeaking()
+            repository.clearConversationMessages(convId)
+            emitToast("Conversation cleared")
+        }
+    }
+
+    // Attachments
+    fun attachImage(uri: Uri) {
+        viewModelScope.launch {
+            _isLoadingAttachment.value = true
+            FileAttachmentHelper.loadImageFromUri(getApplication(), uri)
+                .onSuccess {
+                    _pendingAttachment.value = it
+                }
+                .onFailure {
+                    emitToast(it.localizedMessage ?: "Failed to load image.")
+                }
+            _isLoadingAttachment.value = false
+        }
+    }
+
+    fun attachDocument(uri: Uri) {
+        viewModelScope.launch {
+            _isLoadingAttachment.value = true
+            FileAttachmentHelper.loadDocumentFromUri(getApplication(), uri)
+                .onSuccess {
+                    _pendingAttachment.value = it
+                    emitToast("Attached ${it.name}")
+                }
+                .onFailure {
+                    emitToast(it.localizedMessage ?: "Cannot process selected file.")
+                }
+            _isLoadingAttachment.value = false
+        }
+    }
+
+    fun clearPendingAttachment() {
+        _pendingAttachment.value = null
+    }
+
+    // Send & Stream AI
+    fun sendPrompt(overridePrompt: String? = null) {
+        val rawPrompt = (overridePrompt ?: _composerText.value).trim()
+        val attachment = if (overridePrompt == null) _pendingAttachment.value else null
+        if (rawPrompt.isBlank() && attachment == null) return
+        if (_isGenerating.value) return
+
+        val effectivePrompt = rawPrompt.ifBlank {
+            when {
+                attachment?.payload?.isImage == true -> "Describe and analyze this image in detail."
+                attachment?.payload?.isPdf == true -> "Summarize this PDF document and highlight key points."
+                else -> "Explain and analyze the attached file."
+            }
+        }
+
+        if (overridePrompt == null) {
+            _composerText.value = ""
+            _pendingAttachment.value = null
+        }
+
+        generationJob = viewModelScope.launch {
+            val convId = _activeConversationId.value ?: run {
+                val title = buildConversationTitle(effectivePrompt, attachment?.name)
+                val newId = repository.createConversation(title)
+                _activeConversationId.value = newId
+                newId
+            }
+
+            val historyBeforeSend = repository.getMessagesList(convId)
+
+            val userMsgId = repository.insertMessage(
+                MessageEntity(
+                    conversationId = convId,
+                    role = MessageRole.USER.raw,
+                    text = effectivePrompt,
+                    attachmentType = attachment?.type?.raw ?: "none",
+                    attachmentName = attachment?.name.orEmpty(),
+                    attachmentLocalPath = attachment?.localPath.orEmpty(),
+                    attachmentMime = attachment?.mimeType.orEmpty()
+                )
+            )
+
+            runAssistantGeneration(
+                convId = convId,
+                history = historyBeforeSend,
+                userPrompt = effectivePrompt,
+                attachment = attachment,
+                retryUserMsgId = userMsgId
+            )
+        }
+    }
+
+    fun regenerateLastResponse() {
+        if (_isGenerating.value) return
+        val convId = _activeConversationId.value ?: return
+        viewModelScope.launch {
+            val all = repository.getMessagesList(convId)
+            if (all.isEmpty()) return@launch
+            val lastUserIdx = all.indexOfLast { it.role == MessageRole.USER.raw }
+            if (lastUserIdx == -1) return@launch
+            val lastUserMsg = all[lastUserIdx]
+            // Remove trailing assistant response(s) after last user prompt
+            all.drop(lastUserIdx + 1).forEach { repository.deleteMessageById(it.id) }
+            val historyBefore = all.take(lastUserIdx)
+
+            generationJob = launch {
+                runAssistantGeneration(
+                    convId = convId,
+                    history = historyBefore,
+                    userPrompt = lastUserMsg.text,
+                    attachment = null,
+                    retryUserMsgId = lastUserMsg.id
+                )
+            }
+        }
+    }
+
+    fun continueLastResponse() {
+        if (_isGenerating.value) return
+        sendPrompt("Please continue from where you left off without repeating previous points.")
+    }
+
+    fun stopGeneration() {
+        val wasGenerating = _isGenerating.value
+        val partial = _streamingText.value
+        val convId = _activeConversationId.value
+        val usedModel = _streamingModelName.value
+        generationJob?.cancel()
+        generationJob = null
+        _isGenerating.value = false
+        _isSearchingWeb.value = false
+        if (wasGenerating && partial.isNotBlank() && convId != null) {
+            val sourcesJson = WebSource.listToJson(_activeWebSources.value)
+            val usedSearch = _activeWebSources.value.isNotEmpty()
+            viewModelScope.launch {
+                repository.insertMessage(
+                    MessageEntity(
+                        conversationId = convId,
+                        role = MessageRole.ASSISTANT.raw,
+                        text = "$partial\n\n*(Stopped)*",
+                        modelUsed = usedModel,
+                        webSourcesJson = sourcesJson,
+                        usedWebSearch = usedSearch
+                    )
+                )
+            }
+        }
+        _streamingText.value = ""
+        _streamingModelName.value = ""
+        _activeWebSources.value = emptyList()
+    }
+
+    private suspend fun runAssistantGeneration(
+        convId: Long,
+        history: List<MessageEntity>,
+        userPrompt: String,
+        attachment: PreparedAttachment?,
+        @Suppress("UNUSED_PARAMETER") retryUserMsgId: Long
+    ) {
+        _isGenerating.value = true
+        _streamingText.value = ""
+        _streamingModelName.value = ""
+        _activeWebSources.value = emptyList()
+
+        var webSources: List<WebSource> = emptyList()
+        var webContextBlock = ""
+
+        try {
+            val provider = repository.getActiveProvider()
+            _streamingModelName.value = provider.modelId
+
+            if (prefs.webSearchEnabled) {
+                if (!prefs.isWebSearchReady()) {
+                    emitToast("Web search is ON but no search API key is set. Answering with general knowledge.")
+                } else {
+                    _isSearchingWeb.value = true
+                    webSources = try {
+                        repository.performWebSearch(userPrompt)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Web search failed; continuing with general AI knowledge", e)
+                        emitToast("Web search unavailable: ${e.message}")
+                        emptyList()
+                    } finally {
+                        _isSearchingWeb.value = false
+                    }
+                    _activeWebSources.value = webSources
+                    webContextBlock = repository.buildWebContextBlock(webSources)
+                }
+            }
+
+            var finalText = ""
+            var finalModel = provider.modelId
+
+            repository.streamAssistantReply(
+                provider = provider,
+                history = history,
+                userPrompt = userPrompt,
+                attachment = attachment?.payload,
+                webContextBlock = webContextBlock
+            ).collect { event ->
+                when (event) {
+                    is AiStreamEvent.Delta -> {
+                        _streamingText.value = event.accumulatedText
+                        _streamingModelName.value = event.modelUsed
+                        finalText = event.accumulatedText
+                        finalModel = event.modelUsed
+                    }
+                    is AiStreamEvent.Completed -> {
+                        finalText = event.fullText
+                        finalModel = event.modelUsed
+                    }
+                }
+            }
+
+            if (finalText.isNotBlank()) {
+                repository.insertMessage(
+                    MessageEntity(
+                        conversationId = convId,
+                        role = MessageRole.ASSISTANT.raw,
+                        text = finalText,
+                        modelUsed = finalModel,
+                        webSourcesJson = WebSource.listToJson(webSources),
+                        usedWebSearch = webSources.isNotEmpty()
+                    )
+                )
+            } else {
+                repository.insertMessage(
+                    MessageEntity(
+                        conversationId = convId,
+                        role = MessageRole.ASSISTANT.raw,
+                        text = "The model returned an empty response. Please try again.",
+                        modelUsed = finalModel,
+                        isError = true
+                    )
+                )
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "AI generation timed out", e)
+            repository.insertMessage(
+                MessageEntity(
+                    conversationId = convId,
+                    role = MessageRole.ASSISTANT.raw,
+                    text = "Request timed out. Please check your internet connection or try a faster model in API Management.",
+                    isError = true
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "AI generation failed", e)
+            repository.insertMessage(
+                MessageEntity(
+                    conversationId = convId,
+                    role = MessageRole.ASSISTANT.raw,
+                    text = e.localizedMessage ?: "An error occurred while contacting the AI provider.",
+                    isError = true
+                )
+            )
+        } finally {
+            _isGenerating.value = false
+            _isSearchingWeb.value = false
+            _streamingText.value = ""
+            _streamingModelName.value = ""
+            _activeWebSources.value = emptyList()
+        }
+    }
+
+    // Voice Controls
+    fun startVoiceInput() {
+        val tag = prefs.language.speechTag
+        voiceManager.startListening(tag) { transcript ->
+            val current = _composerText.value
+            _composerText.value = if (current.isBlank()) transcript else "$current $transcript"
+        }
+    }
+
+    fun stopVoiceInput() {
+        voiceManager.stopListening()
+    }
+
+    fun speakMessage(message: MessageEntity) {
+        val currentState = voiceManager.state.value
+        if (currentState.speakingMessageId == message.id) {
+            when (currentState.ttsStatus) {
+                com.example.data.voice.SpeechPlaybackStatus.PLAYING -> voiceManager.pauseSpeaking()
+                com.example.data.voice.SpeechPlaybackStatus.PAUSED -> voiceManager.resumeSpeaking()
+                com.example.data.voice.SpeechPlaybackStatus.IDLE ->
+                    voiceManager.speakMessage(message.id, message.text, prefs.language.speechTag)
+            }
+        } else {
+            voiceManager.speakMessage(message.id, message.text, prefs.language.speechTag)
+        }
+    }
+
+    fun stopSpeaking() = voiceManager.stopSpeaking()
+
+    fun updateTtsRate(rate: Float) {
+        prefs.ttsSpeechRate = rate
+        voiceManager.applyTtsSettings(rate, prefs.ttsVoiceName)
+        refreshSettings()
+    }
+
+    fun updateTtsVoice(voiceName: String) {
+        prefs.ttsVoiceName = voiceName
+        voiceManager.applyTtsSettings(prefs.ttsSpeechRate, voiceName)
+        refreshSettings()
+    }
+
+    // Memory CRUD
+    fun addMemory(content: String, category: MemoryCategory) {
+        if (content.isBlank()) return
+        viewModelScope.launch {
+            repository.addMemory(content, category)
+            emitToast("Memory saved locally")
+        }
+    }
+
+    fun updateMemory(memory: MemoryEntity) {
+        viewModelScope.launch {
+            repository.updateMemory(memory)
+            emitToast("Memory updated")
+        }
+    }
+
+    fun deleteMemory(memory: MemoryEntity) {
+        viewModelScope.launch {
+            repository.deleteMemory(memory)
+            emitToast("Memory deleted")
+        }
+    }
+
+    fun toggleMemoryEnabled(enabled: Boolean) {
+        prefs.memoryEnabled = enabled
+        refreshSettings()
+    }
+
+    // API Providers
+    fun setActiveProvider(id: Long) {
+        viewModelScope.launch {
+            repository.setActiveProvider(id)
+            emitToast("Active AI provider switched")
+        }
+    }
+
+    fun saveProvider(
+        existingId: Long?,
+        name: String,
+        type: ProviderType,
+        baseUrl: String,
+        modelId: String,
+        imageModelId: String,
+        plainApiKey: String?,
+        supportsVision: Boolean,
+        supportsImageGen: Boolean,
+        makeActive: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.saveProvider(
+                existingId = existingId,
+                name = name,
+                type = type,
+                baseUrl = baseUrl,
+                modelId = modelId,
+                imageModelId = imageModelId,
+                plainApiKey = plainApiKey,
+                supportsVision = supportsVision,
+                supportsImageGen = supportsImageGen,
+                makeActive = makeActive
+            )
+            emitToast("API configuration saved securely")
+        }
+    }
+
+    fun deleteCustomProvider(id: Long) {
+        viewModelScope.launch {
+            repository.deleteCustomProvider(id)
+            emitToast("Provider configuration deleted")
+        }
+    }
+
+    fun testProvider(provider: ApiProviderEntity, onResult: ((ConnectionTestResult) -> Unit)? = null) {
+        viewModelScope.launch {
+            _testingProviderId.value = provider.id
+            val result = repository.testProviderConnection(provider)
+            _testingProviderId.value = null
+            emitToast(result.message)
+            onResult?.invoke(result)
+        }
+    }
+
+    // Settings
+    fun updateTheme(mode: AppThemeMode) {
+        prefs.themeMode = mode
+        refreshSettings()
+    }
+
+    fun updateLanguage(lang: AssistantLanguage) {
+        prefs.language = lang
+        refreshSettings()
+    }
+
+    fun updateTone(tone: AssistantTone) {
+        prefs.tone = tone
+        refreshSettings()
+    }
+
+    fun toggleWebSearch(enabled: Boolean) {
+        if (enabled && !prefs.isWebSearchReady()) {
+            emitToast("Configure a Web Search API key in Settings to enable live search.")
+        }
+        prefs.webSearchEnabled = enabled
+        refreshSettings()
+    }
+
+    fun saveWebSearchConfig(provider: WebSearchProvider, apiKey: String?, cx: String) {
+        prefs.webSearchProvider = provider
+        if (apiKey != null) {
+            prefs.webSearchApiKey = apiKey
+        }
+        prefs.webSearchCx = cx
+        if (provider == WebSearchProvider.NONE) {
+            prefs.webSearchEnabled = false
+        }
+        refreshSettings()
+        emitToast("Web search settings updated")
+    }
+
+    fun clearAllLocalData() {
+        viewModelScope.launch {
+            stopGeneration()
+            voiceManager.stopSpeaking()
+            repository.eraseAllLocalData()
+            _activeConversationId.value = null
+            _pendingAttachment.value = null
+            _imageStudioState.value = ImageStudioUiState.Idle
+            refreshSettings()
+            emitToast("All local chats, memories, and saved keys erased")
+        }
+    }
+
+    // Image Studio
+    fun setImageEditSource(uri: Uri) {
+        viewModelScope.launch {
+            FileAttachmentHelper.loadImageFromUri(getApplication(), uri)
+                .onSuccess {
+                    _imageEditBitmap.value = it.payload.bitmap
+                    _imageEditLabel.value = it.name
+                }
+                .onFailure {
+                    emitToast(it.localizedMessage ?: "Failed to load reference image")
+                }
+        }
+    }
+
+    fun clearImageEditSource() {
+        _imageEditBitmap.value = null
+        _imageEditLabel.value = ""
+    }
+
+    fun generateImage(prompt: String) {
+        val clean = prompt.trim()
+        if (clean.isBlank()) {
+            emitToast("Enter an image prompt first.")
+            return
+        }
+        viewModelScope.launch {
+            _imageStudioState.value = ImageStudioUiState.Loading
+            try {
+                val created = repository.generateOrEditImage(
+                    prompt = clean,
+                    inputBitmap = _imageEditBitmap.value
+                )
+                _imageStudioState.value = ImageStudioUiState.Success(created)
+                emitToast("Image ready")
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Image generation timed out", e)
+                _imageStudioState.value = ImageStudioUiState.Error(
+                    "Image generation timed out after 60 seconds. Please retry."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Image generation failed", e)
+                _imageStudioState.value = ImageStudioUiState.Error(
+                    e.localizedMessage ?: "Image generation failed."
+                )
+            }
+        }
+    }
+
+    fun saveImageToGallery(item: GeneratedImageEntity) {
+        viewModelScope.launch {
+            val bitmap = FileAttachmentHelper.loadBitmapFromPath(item.localPath)
+            if (bitmap == null) {
+                emitToast("Image file is missing.")
+                return@launch
+            }
+            FileAttachmentHelper.exportBitmapToGallery(getApplication(), bitmap, item.prompt)
+                .onSuccess { emitToast("Saved to Gallery") }
+                .onFailure { emitToast(it.localizedMessage ?: "Save failed") }
+        }
+    }
+
+    fun deleteGeneratedImage(item: GeneratedImageEntity) {
+        viewModelScope.launch {
+            repository.deleteGeneratedImage(item)
+            if ((_imageStudioState.value as? ImageStudioUiState.Success)?.image?.id == item.id) {
+                _imageStudioState.value = ImageStudioUiState.Idle
+            }
+            emitToast("Deleted from gallery")
+        }
+    }
+
+    fun emitToast(message: String) {
+        _snackbarEvents.tryEmit(message)
+    }
+
+    private fun refreshSettings() {
+        _settings.value = readSettingsSnapshot()
+    }
+
+    private fun readSettingsSnapshot() = SettingsSnapshot(
+        themeMode = prefs.themeMode,
+        language = prefs.language,
+        tone = prefs.tone,
+        memoryEnabled = prefs.memoryEnabled,
+        webSearchEnabled = prefs.webSearchEnabled,
+        webSearchProvider = prefs.webSearchProvider,
+        webSearchHasKey = prefs.webSearchApiKey.isNotBlank(),
+        webSearchCx = prefs.webSearchCx,
+        webSearchReady = prefs.isWebSearchReady(),
+        ttsSpeechRate = prefs.ttsSpeechRate,
+        ttsVoiceName = prefs.ttsVoiceName
+    )
+
+    private fun buildConversationTitle(prompt: String, attachmentName: String?): String {
+        val base = prompt.replace(Regex("\\s+"), " ").trim()
+        return when {
+            base.length > 42 -> base.take(42).trimEnd() + "…"
+            base.isNotBlank() -> base
+            !attachmentName.isNullOrBlank() -> "File: $attachmentName"
+            else -> "New Chat"
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        voiceManager.release()
+    }
+}

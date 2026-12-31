@@ -1,0 +1,267 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.configureAppCheck
+import com.example.ui.AppDestination
+import com.example.ui.MainViewModel
+import com.example.ui.screens.ApiProvidersScreen
+import com.example.ui.screens.AySidebarDrawer
+import com.example.ui.screens.AySplashOverlay
+import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.FreeAndRoadmapScreen
+import com.example.ui.screens.ImageStudioScreen
+import com.example.ui.screens.MemoryVaultScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.AYAssistantTheme
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // STEP 1: Configure Firebase App Check with launch intent before any UI, ViewModels, or Firebase calls
+        configureAppCheck(this, intent)
+
+        // STEP 2: Enable edge-to-edge full-bleed display
+        enableEdgeToEdge()
+
+        setContent {
+            val viewModel: MainViewModel = viewModel()
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+            AYAssistantTheme(themeMode = settings.themeMode) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    AyAssistantApp(viewModel = viewModel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AyAssistantApp(viewModel: MainViewModel) {
+    val showSplash by viewModel.showSplash.collectAsStateWithLifecycle()
+    val destination by viewModel.destination.collectAsStateWithLifecycle()
+    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
+    val composerText by viewModel.composerText.collectAsStateWithLifecycle()
+    val pendingAttachment by viewModel.pendingAttachment.collectAsStateWithLifecycle()
+    val isLoadingAttachment by viewModel.isLoadingAttachment.collectAsStateWithLifecycle()
+    val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
+    val isSearchingWeb by viewModel.isSearchingWeb.collectAsStateWithLifecycle()
+    val streamingText by viewModel.streamingText.collectAsStateWithLifecycle()
+    val streamingModelName by viewModel.streamingModelName.collectAsStateWithLifecycle()
+    val activeWebSources by viewModel.activeWebSources.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val memories by viewModel.memories.collectAsStateWithLifecycle()
+    val providers by viewModel.providers.collectAsStateWithLifecycle()
+    val testingProviderId by viewModel.testingProviderId.collectAsStateWithLifecycle()
+    val imageStudioState by viewModel.imageStudioState.collectAsStateWithLifecycle()
+    val generatedImages by viewModel.generatedImages.collectAsStateWithLifecycle()
+    val imageEditBitmap by viewModel.imageEditBitmap.collectAsStateWithLifecycle()
+    val imageEditLabel by viewModel.imageEditLabel.collectAsStateWithLifecycle()
+
+    val activeProvider = remember(providers) {
+        providers.firstOrNull { it.isActive } ?: providers.firstOrNull()
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        viewModel.snackbarEvents.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isExpanded = maxWidth >= 840.dp
+
+            val drawerContent: @Composable () -> Unit = {
+                AySidebarDrawer(
+                    conversations = conversations,
+                    activeConversationId = activeConversationId,
+                    currentDestination = destination,
+                    searchQuery = searchQuery,
+                    activeProviderLabel = activeProvider?.name ?: "Built-in Gemini",
+                    onSearchChange = viewModel::updateSearchQuery,
+                    onNewChat = {
+                        viewModel.startNewChat()
+                        if (!isExpanded) scope.launch { drawerState.close() }
+                    },
+                    onSelectConversation = { id ->
+                        viewModel.openConversation(id)
+                        if (!isExpanded) scope.launch { drawerState.close() }
+                    },
+                    onRenameConversation = viewModel::renameConversation,
+                    onTogglePin = viewModel::togglePinConversation,
+                    onDeleteConversation = viewModel::deleteConversation,
+                    onNavigate = { dest ->
+                        viewModel.navigateTo(dest)
+                        if (!isExpanded) scope.launch { drawerState.close() }
+                    }
+                )
+            }
+
+            val screenContent: @Composable () -> Unit = {
+                val openMenu: () -> Unit = {
+                    if (!isExpanded) scope.launch { drawerState.open() }
+                }
+                when (destination) {
+                    AppDestination.CHAT -> ChatScreen(
+                        messages = messages,
+                        composerText = composerText,
+                        pendingAttachment = pendingAttachment,
+                        isLoadingAttachment = isLoadingAttachment,
+                        isGenerating = isGenerating,
+                        isSearchingWeb = isSearchingWeb,
+                        streamingText = streamingText,
+                        streamingModelName = streamingModelName,
+                        activeWebSources = activeWebSources,
+                        activeProvider = activeProvider,
+                        settings = settings,
+                        voiceState = voiceState,
+                        showMenuButton = !isExpanded,
+                        onOpenMenu = openMenu,
+                        onComposerChange = viewModel::updateComposerText,
+                        onSend = { viewModel.sendPrompt() },
+                        onSendQuickPrompt = { viewModel.sendPrompt(it) },
+                        onStopGeneration = viewModel::stopGeneration,
+                        onRegenerate = viewModel::regenerateLastResponse,
+                        onContinue = viewModel::continueLastResponse,
+                        onClearChat = viewModel::clearActiveConversation,
+                        onAttachImage = viewModel::attachImage,
+                        onAttachDocument = viewModel::attachDocument,
+                        onClearAttachment = viewModel::clearPendingAttachment,
+                        onToggleWebSearch = viewModel::toggleWebSearch,
+                        onStartVoice = viewModel::startVoiceInput,
+                        onStopVoice = viewModel::stopVoiceInput,
+                        onSpeakMessage = viewModel::speakMessage,
+                        onStopSpeaking = viewModel::stopSpeaking,
+                        onSaveMemory = viewModel::addMemory,
+                        onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
+                        onOpenImageStudio = { viewModel.navigateTo(AppDestination.IMAGE_STUDIO) },
+                        onToast = viewModel::emitToast
+                    )
+
+                    AppDestination.IMAGE_STUDIO -> ImageStudioScreen(
+                        uiState = imageStudioState,
+                        gallery = generatedImages,
+                        activeProvider = activeProvider,
+                        editSourceBitmap = imageEditBitmap,
+                        editSourceLabel = imageEditLabel,
+                        showMenuButton = !isExpanded,
+                        onOpenMenu = openMenu,
+                        onBack = { viewModel.navigateTo(AppDestination.CHAT) },
+                        onPickEditImage = viewModel::setImageEditSource,
+                        onClearEditImage = viewModel::clearImageEditSource,
+                        onGenerate = viewModel::generateImage,
+                        onSaveToGallery = viewModel::saveImageToGallery,
+                        onDeleteImage = viewModel::deleteGeneratedImage
+                    )
+
+                    AppDestination.MEMORY -> MemoryVaultScreen(
+                        memories = memories,
+                        memoryEnabled = settings.memoryEnabled,
+                        showMenuButton = !isExpanded,
+                        onOpenMenu = openMenu,
+                        onBack = { viewModel.navigateTo(AppDestination.CHAT) },
+                        onToggleGlobalMemory = viewModel::toggleMemoryEnabled,
+                        onAddMemory = viewModel::addMemory,
+                        onUpdateMemory = viewModel::updateMemory,
+                        onDeleteMemory = viewModel::deleteMemory
+                    )
+
+                    AppDestination.API_PROVIDERS -> ApiProvidersScreen(
+                        providers = providers,
+                        testingProviderId = testingProviderId,
+                        showMenuButton = !isExpanded,
+                        onOpenMenu = openMenu,
+                        onBack = { viewModel.navigateTo(AppDestination.CHAT) },
+                        onActivate = viewModel::setActiveProvider,
+                        onTest = { viewModel.testProvider(it) },
+                        onSave = viewModel::saveProvider,
+                        onDelete = viewModel::deleteCustomProvider
+                    )
+
+                    AppDestination.SETTINGS -> SettingsScreen(
+                        settings = settings,
+                        voiceState = voiceState,
+                        showMenuButton = !isExpanded,
+                        onOpenMenu = openMenu,
+                        onBack = { viewModel.navigateTo(AppDestination.CHAT) },
+                        onUpdateTheme = viewModel::updateTheme,
+                        onUpdateLanguage = viewModel::updateLanguage,
+                        onUpdateTone = viewModel::updateTone,
+                        onUpdateTtsRate = viewModel::updateTtsRate,
+                        onUpdateTtsVoice = viewModel::updateTtsVoice,
+                        onSaveWebSearch = viewModel::saveWebSearchConfig,
+                        onClearAllData = viewModel::clearAllLocalData
+                    )
+
+                    AppDestination.PLANS -> FreeAndRoadmapScreen(
+                        showMenuButton = !isExpanded,
+                        onOpenMenu = openMenu,
+                        onBack = { viewModel.navigateTo(AppDestination.CHAT) }
+                    )
+                }
+            }
+
+            if (isExpanded) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    drawerContent()
+                    Box(modifier = Modifier.weight(1f)) {
+                        screenContent()
+                    }
+                }
+            } else {
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    drawerContent = drawerContent,
+                    content = screenContent
+                )
+            }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 88.dp, start = 16.dp, end = 16.dp)
+        )
+
+        AySplashOverlay(
+            visible = showSplash,
+            onDismiss = viewModel::dismissSplash
+        )
+    }
+}
