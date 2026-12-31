@@ -125,6 +125,7 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                     onRenameConversation = viewModel::renameConversation,
                     onTogglePin = viewModel::togglePinConversation,
                     onDeleteConversation = viewModel::deleteConversation,
+                    onClearAllHistory = viewModel::clearAllHistory,
                     onNavigate = { dest ->
                         viewModel.navigateTo(dest)
                         if (!isExpanded) scope.launch { drawerState.close() }
@@ -138,6 +139,7 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                 }
                 when (destination) {
                     AppDestination.CHAT -> ChatScreen(
+                        recentConversations = conversations,
                         messages = messages,
                         composerText = composerText,
                         pendingAttachment = pendingAttachment,
@@ -152,6 +154,8 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                         voiceState = voiceState,
                         showMenuButton = !isExpanded,
                         onOpenMenu = openMenu,
+                        onSelectConversation = viewModel::openConversation,
+                        onSelectMode = viewModel::updateActiveMode,
                         onComposerChange = viewModel::updateComposerText,
                         onSend = { viewModel.sendPrompt() },
                         onSendQuickPrompt = { viewModel.sendPrompt(it) },
@@ -222,6 +226,12 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                         onUpdateTheme = viewModel::updateTheme,
                         onUpdateLanguage = viewModel::updateLanguage,
                         onUpdateTone = viewModel::updateTone,
+                        onUpdatePersonalityStyle = viewModel::updatePersonalityStyle,
+                        onUpdateResponseLength = viewModel::updateResponseLength,
+                        onToggleFunnyMode = viewModel::toggleFunnyMode,
+                        onToggleEmojiMode = viewModel::toggleEmojiMode,
+                        onToggleMemory = viewModel::toggleMemoryEnabled,
+                        onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
                         onUpdateTtsRate = viewModel::updateTtsRate,
                         onUpdateTtsVoice = viewModel::updateTtsVoice,
                         onSaveWebSearch = viewModel::saveWebSearchConfig,

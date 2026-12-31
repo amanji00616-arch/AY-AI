@@ -2,9 +2,19 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.AiPersonalityEngine
 import com.example.core.AssistantLanguage
+import com.example.core.AssistantMode
+import com.example.core.AssistantTone
 import com.example.core.AyIdentityHelper
+import com.example.core.MathFormatter
+import com.example.core.PersonalityStyle
+import com.example.core.ResponseLength
+import com.example.core.UserMood
+import com.example.ui.components.ContentSegment
+import com.example.ui.components.parseMarkdownSegments
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -86,5 +96,87 @@ class ExampleRobolectricTest {
     assertNull(AyIdentityHelper.matchDirectIdentityReply("Who created Python?", AssistantLanguage.AUTO))
     assertNull(AyIdentityHelper.matchDirectIdentityReply("Who developed Linux?", AssistantLanguage.AUTO))
     assertNull(AyIdentityHelper.matchDirectIdentityReply("What is your favorite movie?", AssistantLanguage.AUTO))
+  }
+
+  @Test
+  fun `math formatter cleans raw latex while keeping currency safe`() {
+    val block = MathFormatter.cleanLatexToReadable("""$$\text{LHS} = 2(3)^2 - 7(3) + 3$$""")
+    assertEquals("LHS = 2 × 3² - 7 × 3 + 3", block)
+
+    val frac = MathFormatter.cleanLatexToReadable("""$\frac{a+b}{2} = \sqrt{16}$""")
+    assertEquals("(a+b) ÷ 2 = √16", frac)
+
+    val currency = MathFormatter.cleanLatexToReadable("The phone costs $200 to $350 today.")
+    assertEquals("The phone costs $200 to $350 today.", currency)
+  }
+
+  @Test
+  fun `personality engine detects moods and honors funny and emoji toggles`() {
+    assertEquals(UserMood.EXCITED, AiPersonalityEngine.detectMood("Bro, I passed my exam!"))
+    assertEquals(UserMood.PLAYFUL, AiPersonalityEngine.detectMood("I made a silly mistake lol"))
+    assertEquals(UserMood.SAD, AiPersonalityEngine.detectMood("I am feeling sad today"))
+    assertEquals(UserMood.SERIOUS, AiPersonalityEngine.detectMood("Emergency! Someone had an accident."))
+    assertEquals(UserMood.FRUSTRATED, AiPersonalityEngine.detectMood("This code error is not working!"))
+    assertEquals(UserMood.CONFUSED, AiPersonalityEngine.detectMood("I don't understand this difficult topic"))
+
+    val funPrompt = AiPersonalityEngine.buildSystemInstruction(
+      language = AssistantLanguage.AUTO,
+      tone = AssistantTone.BALANCED,
+      responseLength = ResponseLength.BALANCED,
+      personalityStyle = PersonalityStyle.FRIENDLY_WITTY,
+      funnyModeEnabled = true,
+      emojiModeEnabled = true,
+      mode = AssistantMode.STUDY,
+      detectedMood = UserMood.CURIOUS
+    )
+    assertTrue(funPrompt.contains("FUNNY MODE (ON)"))
+    assertTrue(funPrompt.contains("EMOJI INTELLIGENCE (ON)"))
+    assertTrue(funPrompt.contains("Study Mode"))
+
+    val seriousPrompt = AiPersonalityEngine.buildSystemInstruction(
+      language = AssistantLanguage.ENGLISH,
+      tone = AssistantTone.BALANCED,
+      responseLength = ResponseLength.SHORT,
+      personalityStyle = PersonalityStyle.FRIENDLY_WITTY,
+      funnyModeEnabled = true,
+      emojiModeEnabled = true,
+      mode = AssistantMode.GENERAL,
+      detectedMood = UserMood.SERIOUS
+    )
+    assertTrue(seriousPrompt.contains("PAUSED FOR MOOD"))
+    assertFalse(seriousPrompt.contains("FUNNY MODE (ON)"))
+  }
+
+  @Test
+  fun `markdown segment parser separates text table copyable block and code`() {
+    val sample = """
+      Here is a quick comparison:
+
+      | OS | Best For |
+      | --- | --- |
+      | Android | Customization |
+      | iOS | Simplicity |
+
+      ```email
+      Subject: Leave Request
+      Hello Sir, I need 2 days leave.
+      ```
+
+      ```python
+      def add(a, b):
+          return a + b
+      ```
+    """.trimIndent()
+
+    val segments = parseMarkdownSegments(sample)
+    assertTrue(segments.any { it is ContentSegment.TextBlock })
+    val table = segments.filterIsInstance<ContentSegment.TableBlock>().firstOrNull()
+    assertEquals(listOf("OS", "Best For"), table?.headers)
+    assertEquals(2, table?.rows?.size)
+    val email = segments.filterIsInstance<ContentSegment.CopyableContentBlock>().firstOrNull()
+    assertEquals("Email", email?.label)
+    assertTrue(email?.content?.contains("Leave Request") == true)
+    val code = segments.filterIsInstance<ContentSegment.CodeBlock>().firstOrNull()
+    assertEquals("python", code?.language)
   }
 }

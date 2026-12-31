@@ -28,6 +28,9 @@ interface AyDao {
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     suspend fun getConversationById(id: Long): ConversationEntity?
 
+    @Query("SELECT * FROM conversations WHERE id != :excludeId ORDER BY updatedAt DESC LIMIT :limit")
+    suspend fun getRecentConversations(excludeId: Long, limit: Int = 5): List<ConversationEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertConversation(conversation: ConversationEntity): Long
 

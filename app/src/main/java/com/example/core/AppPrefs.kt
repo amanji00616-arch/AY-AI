@@ -66,6 +66,26 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_MEMORY_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_MEMORY_ENABLED, value).apply()
 
+    var funnyModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_FUNNY_MODE, true)
+        set(value) = prefs.edit().putBoolean(KEY_FUNNY_MODE, value).apply()
+
+    var emojiModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_EMOJI_MODE, true)
+        set(value) = prefs.edit().putBoolean(KEY_EMOJI_MODE, value).apply()
+
+    var personalityStyle: PersonalityStyle
+        get() = PersonalityStyle.fromId(prefs.getString(KEY_PERSONALITY_STYLE, PersonalityStyle.FRIENDLY_WITTY.id))
+        set(value) = prefs.edit().putString(KEY_PERSONALITY_STYLE, value.id).apply()
+
+    var responseLength: ResponseLength
+        get() = ResponseLength.fromId(prefs.getString(KEY_RESPONSE_LENGTH, ResponseLength.BALANCED.id))
+        set(value) = prefs.edit().putString(KEY_RESPONSE_LENGTH, value.id).apply()
+
+    var activeMode: AssistantMode
+        get() = AssistantMode.fromId(prefs.getString(KEY_ACTIVE_MODE, AssistantMode.GENERAL.id))
+        set(value) = prefs.edit().putString(KEY_ACTIVE_MODE, value.id).apply()
+
     var webSearchEnabled: Boolean
         get() = prefs.getBoolean(KEY_WEB_SEARCH_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_WEB_SEARCH_ENABLED, value).apply()
@@ -110,6 +130,11 @@ class AppPrefs(context: Context) {
         private const val KEY_LANG = "assistant_language"
         private const val KEY_TONE = "assistant_tone"
         private const val KEY_MEMORY_ENABLED = "memory_enabled"
+        private const val KEY_FUNNY_MODE = "funny_mode_enabled"
+        private const val KEY_EMOJI_MODE = "emoji_mode_enabled"
+        private const val KEY_PERSONALITY_STYLE = "personality_style"
+        private const val KEY_RESPONSE_LENGTH = "response_length"
+        private const val KEY_ACTIVE_MODE = "active_mode"
         private const val KEY_WEB_SEARCH_ENABLED = "web_search_enabled"
         private const val KEY_SEARCH_PROVIDER = "search_provider"
         private const val KEY_SEARCH_API_KEY = "search_api_key_enc"

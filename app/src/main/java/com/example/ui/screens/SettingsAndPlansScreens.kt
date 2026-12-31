@@ -44,6 +44,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -55,12 +56,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.core.AppThemeMode
 import com.example.core.AssistantLanguage
 import com.example.core.AssistantTone
+import com.example.core.PersonalityStyle
+import com.example.core.ResponseLength
 import com.example.core.WebSearchProvider
 import com.example.data.voice.VoiceUiState
 import com.example.ui.SettingsSnapshot
@@ -78,6 +82,12 @@ fun SettingsScreen(
     onUpdateTheme: (AppThemeMode) -> Unit,
     onUpdateLanguage: (AssistantLanguage) -> Unit,
     onUpdateTone: (AssistantTone) -> Unit,
+    onUpdatePersonalityStyle: (PersonalityStyle) -> Unit,
+    onUpdateResponseLength: (ResponseLength) -> Unit,
+    onToggleFunnyMode: (Boolean) -> Unit,
+    onToggleEmojiMode: (Boolean) -> Unit,
+    onToggleMemory: (Boolean) -> Unit,
+    onOpenApiProviders: () -> Unit,
     onUpdateTtsRate: (Float) -> Unit,
     onUpdateTtsVoice: (String) -> Unit,
     onSaveWebSearch: (WebSearchProvider, String?, String) -> Unit,
@@ -132,6 +142,75 @@ fun SettingsScreen(
                 }
             }
 
+            // AI Personality & Expressiveness
+            item {
+                SettingsCard(title = "AI Personality & Expressiveness") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Funny Mode 😂", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Natural jokes, witty reactions & playful energy (pauses automatically for serious topics)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.funnyModeEnabled,
+                            onCheckedChange = onToggleFunnyMode,
+                            modifier = Modifier.testTag("funny_mode_switch")
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Emoji Mode 🔥", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Context-aware emojis for expressive, human-like replies",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.emojiModeEnabled,
+                            onCheckedChange = onToggleEmojiMode,
+                            modifier = Modifier.testTag("emoji_mode_switch")
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Personality Style", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(PersonalityStyle.entries) { style ->
+                            FilterChip(
+                                selected = settings.personalityStyle == style,
+                                onClick = { onUpdatePersonalityStyle(style) },
+                                label = { Text(style.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Response Length", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ResponseLength.entries) { len ->
+                            FilterChip(
+                                selected = settings.responseLength == len,
+                                onClick = { onUpdateResponseLength(len) },
+                                label = { Text(len.label) }
+                            )
+                        }
+                    }
+                }
+            }
+
             // Language & Tone
             item {
                 SettingsCard(title = "Language & Response Style") {
@@ -157,6 +236,38 @@ fun SettingsScreen(
                                 label = { Text(tone.label) }
                             )
                         }
+                    }
+                }
+            }
+
+            // Memory & API Quick Controls
+            item {
+                SettingsCard(title = "Memory & API Settings") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Persistent Memory & Context", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Use saved Memory Vault notes and recent chat topics for smarter continuity",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.memoryEnabled,
+                            onCheckedChange = onToggleMemory,
+                            modifier = Modifier.testTag("settings_memory_switch")
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenApiProviders,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open API & Model Management")
                     }
                 }
             }
@@ -359,13 +470,16 @@ fun FreeAndRoadmapScreen(
 
     val activeNow = remember {
         listOf(
-            "Multi-turn AI chat in English, Hindi & Hinglish",
+            "Funny Mode, Emoji Intelligence & Mood Detection (EN / HI / Hinglish)",
+            "Study, Coding, Creative & Professional AI modes",
+            "Clean Unicode math formatting (auto-cleans raw LaTeX)",
+            "Smart comparison tables & dedicated copyable cards (emails, prompts, scripts)",
             "Built-in Gemini AI (via Firebase App Check) + BYO API providers",
             "Encrypted local API key storage (Android Keystore AES-GCM)",
             "Voice input (Hindi/English) & Text-to-Speech with pause/resume",
             "Image understanding (Photo Picker), PDF & code document reading",
-            "Syntax-highlighted code blocks with one-tap copy",
-            "Local conversation history, search, pin, rename & delete",
+            "Syntax-highlighted code blocks with one-tap copy & share",
+            "Local conversation history, search, pin, rename, clear history & cross-chat context",
             "Opt-in Memory Vault with full user review/edit/delete control",
             "Optional Web Search integration (Tavily, Brave, Google CSE)",
             "Image Studio (requires compatible image model & plan)"

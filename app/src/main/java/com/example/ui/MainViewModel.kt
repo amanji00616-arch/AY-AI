@@ -9,7 +9,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.AppPrefs
 import com.example.core.AppThemeMode
 import com.example.core.AssistantLanguage
+import com.example.core.AssistantMode
 import com.example.core.AssistantTone
+import com.example.core.PersonalityStyle
+import com.example.core.ResponseLength
 import com.example.core.WebSearchProvider
 import com.example.data.ai.AiStreamEvent
 import com.example.data.ai.ConnectionTestResult
@@ -64,6 +67,11 @@ data class SettingsSnapshot(
     val themeMode: AppThemeMode = AppThemeMode.DEEP_NAVY,
     val language: AssistantLanguage = AssistantLanguage.AUTO,
     val tone: AssistantTone = AssistantTone.BALANCED,
+    val personalityStyle: PersonalityStyle = PersonalityStyle.FRIENDLY_WITTY,
+    val responseLength: ResponseLength = ResponseLength.BALANCED,
+    val activeMode: AssistantMode = AssistantMode.GENERAL,
+    val funnyModeEnabled: Boolean = true,
+    val emojiModeEnabled: Boolean = true,
     val memoryEnabled: Boolean = true,
     val webSearchEnabled: Boolean = false,
     val webSearchProvider: WebSearchProvider = WebSearchProvider.NONE,
@@ -232,6 +240,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             voiceManager.stopSpeaking()
             repository.clearConversationMessages(convId)
             emitToast("Conversation cleared")
+        }
+    }
+
+    fun clearAllHistory() {
+        viewModelScope.launch {
+            stopGeneration()
+            voiceManager.stopSpeaking()
+            repository.clearAllConversations()
+            _activeConversationId.value = null
+            emitToast("Chat history cleared")
         }
     }
 
@@ -429,7 +447,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 history = history,
                 userPrompt = userPrompt,
                 attachment = attachment?.payload,
-                webContextBlock = webContextBlock
+                webContextBlock = webContextBlock,
+                conversationId = convId,
+                mode = prefs.activeMode
             ).collect { event ->
                 when (event) {
                     is AiStreamEvent.Delta -> {
@@ -637,6 +657,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshSettings()
     }
 
+    fun updatePersonalityStyle(style: PersonalityStyle) {
+        prefs.personalityStyle = style
+        refreshSettings()
+    }
+
+    fun updateResponseLength(length: ResponseLength) {
+        prefs.responseLength = length
+        refreshSettings()
+    }
+
+    fun updateActiveMode(mode: AssistantMode) {
+        prefs.activeMode = mode
+        refreshSettings()
+    }
+
+    fun toggleFunnyMode(enabled: Boolean) {
+        prefs.funnyModeEnabled = enabled
+        refreshSettings()
+    }
+
+    fun toggleEmojiMode(enabled: Boolean) {
+        prefs.emojiModeEnabled = enabled
+        refreshSettings()
+    }
+
     fun toggleWebSearch(enabled: Boolean) {
         if (enabled && !prefs.isWebSearchReady()) {
             emitToast("Configure a Web Search API key in Settings to enable live search.")
@@ -756,6 +801,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         themeMode = prefs.themeMode,
         language = prefs.language,
         tone = prefs.tone,
+        personalityStyle = prefs.personalityStyle,
+        responseLength = prefs.responseLength,
+        activeMode = prefs.activeMode,
+        funnyModeEnabled = prefs.funnyModeEnabled,
+        emojiModeEnabled = prefs.emojiModeEnabled,
         memoryEnabled = prefs.memoryEnabled,
         webSearchEnabled = prefs.webSearchEnabled,
         webSearchProvider = prefs.webSearchProvider,

@@ -147,11 +147,13 @@ fun AySidebarDrawer(
     onRenameConversation: (Long, String) -> Unit,
     onTogglePin: (ConversationEntity) -> Unit,
     onDeleteConversation: (Long) -> Unit,
+    onClearAllHistory: () -> Unit,
     onNavigate: (AppDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var renamingTarget by remember { mutableStateOf<ConversationEntity?>(null) }
     var renameInput by remember { mutableStateOf("") }
+    var confirmClearHistory by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier
@@ -255,12 +257,31 @@ fun AySidebarDrawer(
 
             Spacer(Modifier.height(12.dp))
 
-            Text(
-                text = "CONVERSATIONS",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "CONVERSATIONS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (conversations.isNotEmpty()) {
+                    TextButton(
+                        onClick = { confirmClearHistory = true },
+                        modifier = Modifier.testTag("clear_all_history_button")
+                    ) {
+                        Text(
+                            text = "Clear",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
 
             LazyColumn(
                 modifier = Modifier
@@ -372,6 +393,32 @@ fun AySidebarDrawer(
             },
             dismissButton = {
                 TextButton(onClick = { renamingTarget = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("Clear Chat History?") },
+            text = {
+                Text("This removes all saved conversations from this device. Your saved API keys and memories will stay untouched.")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        confirmClearHistory = false
+                        onClearAllHistory()
+                    }
+                ) {
+                    Text("Clear All")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearHistory = false }) {
                     Text("Cancel")
                 }
             }

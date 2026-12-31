@@ -2,8 +2,10 @@ package com.example.data.repository
 
 import android.content.Context
 import android.graphics.Bitmap
+import com.example.core.AiPersonalityEngine
 import com.example.core.AppPrefs
 import com.example.core.AssistantLanguage
+import com.example.core.AssistantMode
 import com.example.core.AssistantTone
 import com.example.core.AyIdentityHelper
 import com.example.core.CryptoManager
@@ -103,6 +105,8 @@ class AyRepository(
         dao.setConversationPinned(conversation.id, !conversation.isPinned)
 
     suspend fun deleteConversation(id: Long) = dao.deleteConversationById(id)
+
+    suspend fun clearAllConversations() = dao.deleteAllConversations()
 
     suspend fun clearConversationMessages(id: Long) = dao.clearConversationMessages(id)
 
@@ -237,7 +241,9 @@ class AyRepository(
         history: List<MessageEntity>,
         userPrompt: String,
         attachment: AttachedPayload?,
-        webContextBlock: String
+        webContextBlock: String,
+        conversationId: Long = -1L,
+        mode: AssistantMode = prefs.activeMode
     ): Flow<AiStreamEvent> = flow {
         if (attachment == null) {
             val directIdentityReply = AyIdentityHelper.matchDirectIdentityReply(userPrompt, prefs.language)
@@ -247,7 +253,11 @@ class AyRepository(
                 return@flow
             }
         }
-        val systemPrompt = buildSystemPrompt()
+        val systemPrompt = buildSystemPrompt(
+            userPrompt = userPrompt,
+            mode = mode,
+            excludeConversationId = conversationId
+        )
         val request = ChatCompletionRequest(
             provider = provider,
             systemPrompt = systemPrompt,
@@ -265,33 +275,44 @@ class AyRepository(
         stream.collect { emit(it) }
     }
 
-    private suspend fun buildSystemPrompt(): String {
-        val langHint = when (prefs.language) {
-            AssistantLanguage.AUTO -> "Match the user's language naturally (English, Hindi in Devanagari, or Hinglish)."
-            AssistantLanguage.ENGLISH -> "Respond in clear, natural English."
-            AssistantLanguage.HINDI -> "Respond in clear, natural Hindi (Devanagari script) unless code or technical symbols are needed."
-            AssistantLanguage.HINGLISH -> "Respond in natural, easy-to-read Hinglish (Hindi written in Latin script mixed with clear English technical terms)."
-        }
-        val toneHint = when (prefs.tone) {
-            AssistantTone.BALANCED -> "Be clear, well-structured, and helpful without repeating unnecessary information."
-            AssistantTone.CONCISE -> "Keep responses concise, direct, and easy to scan."
-            AssistantTone.BEGINNER -> "Explain concepts simply for beginners using clear analogies and everyday examples."
-            AssistantTone.DETAILED -> "Give thorough, step-by-step explanations with formulas, examples, and edge cases."
-        }
+    private suspend fun buildSystemPrompt(
+        userPrompt: String,
+        mode: AssistantMode,
+        excludeConversationId: Long
+    ): String {
+        val detectedMood = AiPersonalityEngine.detectMood(userPrompt)
+        val personalityBlock = AiPersonalityEngine.buildSystemInstruction(
+            language = prefs.language,
+            tone = prefs.tone,
+            responseLength = prefs.responseLength,
+            personalityStyle = prefs.personalityStyle,
+            funnyModeEnabled = prefs.funnyModeEnabled,
+            emojiModeEnabled = prefs.emojiModeEnabled,
+            mode = mode,
+            detectedMood = detectedMood
+        )
         val memories = if (prefs.memoryEnabled) dao.getEnabledMemories() else emptyList()
+        val recentTopics = if (prefs.memoryEnabled) {
+            dao.getRecentConversations(excludeId = excludeConversationId, limit = 5)
+                .map { it.title.trim() }
+                .filter { it.isNotBlank() && it != "New Chat" && it != "Untitled Chat" }
+        } else {
+            emptyList()
+        }
         return buildString {
             append(AyIdentityHelper.buildIdentitySystemInstruction())
             append("\n\n")
-            append("You are ${AyIdentityHelper.ASSISTANT_NAME}, a knowledgeable, accurate, and friendly personal AI assistant developed by ${AyIdentityHelper.DEVELOPER_NAME}. ")
-            append(langHint).append(" ")
-            append(toneHint).append(" ")
-            append("When writing code, use fenced markdown code blocks with the language tag (e.g. ```kotlin, ```python, ```html, ```js) and prioritize clean, secure, bug-free solutions. Never claim to have executed untrusted code. ")
-            append("When solving mathematics or science problems, double-check every arithmetic step carefully and show clear step-by-step reasoning. ")
-            append("When web search results are provided, cite source names clearly and distinguish current web information from general AI knowledge. Never pretend you searched the internet if no web search results were supplied.")
+            append(personalityBlock)
             if (memories.isNotEmpty()) {
-                append("\n\nUser-approved preferences and memories (use naturally only when relevant):\n")
+                append("\n\nUSER-APPROVED MEMORIES (use naturally only when relevant, NEVER invent new memories):\n")
                 memories.forEach { mem ->
                     append("- [${MemoryCategory.fromRaw(mem.category).label}] ${mem.content}\n")
+                }
+            }
+            if (recentTopics.isNotEmpty()) {
+                append("\n\nRECENT PREVIOUS CHAT TOPICS (for light context continuity only — do NOT invent details you didn't see):\n")
+                recentTopics.forEach { topic ->
+                    append("- $topic\n")
                 }
             }
         }

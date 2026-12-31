@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -41,9 +42,12 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
@@ -56,11 +60,18 @@ import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.WorkOutline
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -98,9 +109,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import com.example.core.AiPersonalityEngine
+import com.example.core.AssistantMode
+import com.example.core.MathFormatter
 import com.example.data.files.PreparedAttachment
 import com.example.data.local.ApiProviderEntity
 import com.example.data.local.AttachmentType
+import com.example.data.local.ConversationEntity
 import com.example.data.local.MemoryCategory
 import com.example.data.local.MessageEntity
 import com.example.data.local.MessageRole
@@ -118,6 +133,7 @@ import java.io.File
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
+    recentConversations: List<ConversationEntity>,
     messages: List<MessageEntity>,
     composerText: String,
     pendingAttachment: PreparedAttachment?,
@@ -132,6 +148,8 @@ fun ChatScreen(
     voiceState: VoiceUiState,
     showMenuButton: Boolean,
     onOpenMenu: () -> Unit,
+    onSelectConversation: (Long) -> Unit,
+    onSelectMode: (AssistantMode) -> Unit,
     onComposerChange: (String) -> Unit,
     onSend: () -> Unit,
     onSendQuickPrompt: (String) -> Unit,
@@ -232,7 +250,12 @@ fun ChatScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = activeProvider?.let { "${it.name} • ${it.modelId}" } ?: "Loading engine…",
+                                text = activeProvider?.let {
+                                    val modeTag = if (settings.activeMode != AssistantMode.GENERAL) {
+                                        "${settings.activeMode.badgeEmoji} ${settings.activeMode.shortLabel} • "
+                                    } else ""
+                                    "$modeTag${it.name} • ${it.modelId}"
+                                } ?: "Loading engine…",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
@@ -291,6 +314,8 @@ fun ChatScreen(
                         orbState = currentOrbState,
                         activeProvider = activeProvider,
                         settings = settings,
+                        recentConversations = recentConversations.take(3),
+                        onSelectConversation = onSelectConversation,
                         onQuickPrompt = onSendQuickPrompt,
                         onOpenApiSettings = onOpenApiProviders,
                         onOpenImageStudio = onOpenImageStudio
@@ -313,8 +338,11 @@ fun ChatScreen(
                                 voiceState = voiceState,
                                 showRegenerateContinue = isLastAssistant && !isGenerating,
                                 onCopy = {
-                                    copyToClipboard(context, msg.text)
-                                    onToast("Message copied")
+                                    copyToClipboard(context, MathFormatter.cleanLatexToReadable(msg.text))
+                                    onToast("Message copied ✅")
+                                },
+                                onShare = {
+                                    shareMessageText(context, MathFormatter.cleanLatexToReadable(msg.text), onToast)
                                 },
                                 onSpeakToggle = { onSpeakMessage(msg) },
                                 onStopSpeaking = onStopSpeaking,
@@ -381,12 +409,14 @@ fun ChatScreen(
             // Composer Bar
             ChatComposerBar(
                 text = composerText,
+                activeMode = settings.activeMode,
                 pendingAttachment = pendingAttachment,
                 isLoadingAttachment = isLoadingAttachment,
                 isGenerating = isGenerating,
                 isListening = voiceState.isListening,
                 webSearchEnabled = settings.webSearchEnabled,
                 webSearchReady = settings.webSearchReady,
+                onSelectMode = onSelectMode,
                 onTextChange = onComposerChange,
                 onAttachClick = { showAttachSheet = true },
                 onClearAttachment = onClearAttachment,
@@ -466,46 +496,67 @@ private fun WelcomeHeroView(
     orbState: OrbState,
     activeProvider: ApiProviderEntity?,
     settings: SettingsSnapshot,
+    recentConversations: List<ConversationEntity>,
+    onSelectConversation: (Long) -> Unit,
     onQuickPrompt: (String) -> Unit,
     onOpenApiSettings: () -> Unit,
     onOpenImageStudio: () -> Unit
 ) {
-    val prompts = remember {
-        listOf(
-            Triple(Icons.Rounded.Code, "Write & Debug Code", "Write a clean Python function to check prime numbers and explain its time complexity."),
-            Triple(Icons.Rounded.Calculate, "Step-by-Step Math", "Solve 2x² - 7x + 3 = 0 step by step and verify both roots clearly."),
-            Triple(Icons.Rounded.Translate, "Hindi & Hinglish", "Explain Quantum Computing in simple Hinglish with a real-life example."),
-            Triple(Icons.Rounded.Description, "Study & Summarize", "Create a clear beginner study guide for Newton's 3 laws of motion with formulas.")
-        )
+    val prompts = remember(settings.activeMode) {
+        AiPersonalityEngine.quickPromptsForMode(settings.activeMode).map { (iconKey, title, prompt) ->
+            val icon = when (iconKey) {
+                "code" -> Icons.Rounded.Code
+                "math" -> Icons.Rounded.Calculate
+                "hindi" -> Icons.Rounded.Translate
+                "compare" -> Icons.Rounded.CompareArrows
+                "study" -> Icons.Rounded.School
+                "quiz" -> Icons.Rounded.Quiz
+                "creative" -> Icons.Rounded.Brush
+                "pro" -> Icons.Rounded.WorkOutline
+                else -> Icons.Rounded.Description
+            }
+            Triple(icon, title, prompt)
+        }
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         item {
-            AyAiOrb(size = 136.dp, state = orbState, showMonogram = true)
-            Spacer(Modifier.height(20.dp))
+            AyAiOrb(size = 128.dp, state = orbState, showMonogram = true)
+            Spacer(Modifier.height(16.dp))
             Text(
-                text = "How can I help you today?",
+                text = when (settings.activeMode) {
+                    AssistantMode.GENERAL -> "Hey there! How can I help?"
+                    AssistantMode.STUDY -> "Ready to crush Study Mode!"
+                    AssistantMode.CODING -> "Let's build & debug smart!"
+                    AssistantMode.CREATIVE -> "Let's spark something creative!"
+                    AssistantMode.PROFESSIONAL -> "Polished writing, ready fast."
+                },
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
-                text = "Ask anything in English, Hindi, or Hinglish — chat, code, math, files, images, or voice.",
+                text = settings.activeMode.description,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.widthIn(max = 420.dp)
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
-            // Active Provider status pill
+            // Active Provider + Personality Vibe status pill
             val needsSetup = activeProvider?.lastTestStatus == "error"
+            val vibeSummary = buildString {
+                if (settings.funnyModeEnabled) append("Funny ")
+                if (settings.emojiModeEnabled) append("😎 ")
+                append("• ${settings.language.label.substringBefore(" (")}")
+            }
             Surface(
                 shape = CircleShape,
                 color = if (needsSetup) WarningAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
@@ -530,15 +581,17 @@ private fun WelcomeHeroView(
                         text = if (needsSetup) {
                             "${activeProvider?.name ?: "Built-in Gemini"} needs setup • Tap to add API key"
                         } else {
-                            "${activeProvider?.name ?: "Built-in Gemini"} • ${settings.language.label}"
+                            "${activeProvider?.name ?: "Built-in Gemini"} • $vibeSummary"
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(22.dp))
 
             // Quick Prompt Cards Grid
             Column(
@@ -560,7 +613,7 @@ private fun WelcomeHeroView(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 96.dp)
+                                    .heightIn(min = 90.dp)
                                     .clickable { onQuickPrompt(prompt) }
                             ) {
                                 Column(
@@ -584,6 +637,7 @@ private fun WelcomeHeroView(
                         }
                     }
                 }
+
                 Spacer(Modifier.height(2.dp))
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -615,6 +669,50 @@ private fun WelcomeHeroView(
                         )
                     }
                 }
+
+                if (recentConversations.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "RECENT CHATS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
+                    )
+                    recentConversations.forEach { convo ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectConversation(convo.id) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ChatBubbleOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = convo.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -626,6 +724,7 @@ private fun ChatMessageBubble(
     voiceState: VoiceUiState,
     showRegenerateContinue: Boolean,
     onCopy: () -> Unit,
+    onShare: () -> Unit,
     onSpeakToggle: () -> Unit,
     onStopSpeaking: () -> Unit,
     onRegenerate: () -> Unit,
@@ -837,6 +936,25 @@ private fun ChatMessageBubble(
                             }
                         }
 
+                        if (message.isError && showRegenerateContinue) {
+                            Spacer(Modifier.height(10.dp))
+                            TextButton(
+                                onClick = onRegenerate,
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                modifier = Modifier.testTag("retry_error_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = "Retry request",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+
                         if (message.modelUsed.isNotBlank() && !message.isError) {
                             Spacer(Modifier.height(8.dp))
                             Text(
@@ -862,6 +980,14 @@ private fun ChatMessageBubble(
                         )
                     }
                     if (!message.isError) {
+                        IconButton(onClick = onShare) {
+                            Icon(
+                                Icons.Rounded.Share,
+                                contentDescription = "Share response",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         IconButton(onClick = onSpeakToggle) {
                             Icon(
                                 imageVector = when {
@@ -976,12 +1102,14 @@ private fun StreamingAssistantBubble(
 @Composable
 private fun ChatComposerBar(
     text: String,
+    activeMode: AssistantMode,
     pendingAttachment: PreparedAttachment?,
     isLoadingAttachment: Boolean,
     isGenerating: Boolean,
     isListening: Boolean,
     webSearchEnabled: Boolean,
     webSearchReady: Boolean,
+    onSelectMode: (AssistantMode) -> Unit,
     onTextChange: (String) -> Unit,
     onAttachClick: () -> Unit,
     onClearAttachment: () -> Unit,
@@ -1057,59 +1185,55 @@ private fun ChatComposerBar(
                 }
             }
 
-            // Web search pill chip
-            Row(
+            // AI Mode + Web search quick pills
+            LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = when {
-                        webSearchEnabled && webSearchReady -> MaterialTheme.colorScheme.primaryContainer
-                        webSearchEnabled && !webSearchReady -> WarningAmber.copy(alpha = 0.2f)
-                        else -> MaterialTheme.colorScheme.surfaceContainer
-                    },
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        when {
-                            webSearchEnabled && webSearchReady -> MaterialTheme.colorScheme.primary
-                            webSearchEnabled && !webSearchReady -> WarningAmber
-                            else -> MaterialTheme.colorScheme.outlineVariant
-                        }
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 36.dp)
-                        .clickable(onClick = onToggleWebSearch)
-                        .testTag("web_search_toggle")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Rounded.Language,
-                            contentDescription = null,
-                            tint = when {
-                                webSearchEnabled && webSearchReady -> MaterialTheme.colorScheme.primary
-                                webSearchEnabled -> WarningAmber
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = when {
-                                webSearchEnabled && webSearchReady -> "Web Search ON"
-                                webSearchEnabled -> "Web Search (Key Needed)"
-                                else -> "Web Search"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                items(AssistantMode.entries, key = { it.id }) { mode ->
+                    FilterChip(
+                        selected = activeMode == mode,
+                        onClick = { onSelectMode(mode) },
+                        label = {
+                            Text(
+                                text = "${mode.badgeEmoji} ${mode.shortLabel}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        modifier = Modifier.testTag("mode_chip_${mode.id}")
+                    )
+                }
+                item(key = "web_search_chip") {
+                    FilterChip(
+                        selected = webSearchEnabled,
+                        onClick = onToggleWebSearch,
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Language,
+                                contentDescription = null,
+                                tint = when {
+                                    webSearchEnabled && webSearchReady -> MaterialTheme.colorScheme.primary
+                                    webSearchEnabled -> WarningAmber
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = when {
+                                    webSearchEnabled && webSearchReady -> "Web ON"
+                                    webSearchEnabled -> "Web (Key)"
+                                    else -> "Web"
+                                },
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        modifier = Modifier.testTag("web_search_toggle")
+                    )
                 }
             }
 
@@ -1134,7 +1258,7 @@ private fun ChatComposerBar(
                     onValueChange = onTextChange,
                     placeholder = {
                         Text(
-                            "Message AY AI Assistant…",
+                            AiPersonalityEngine.buildDefaultGreetingPromptHint(activeMode),
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1228,4 +1352,17 @@ private fun AttachOptionRow(
 private fun copyToClipboard(context: Context, text: String) {
     val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cb.setPrimaryClip(ClipData.newPlainText("AY AI Assistant", text))
+}
+
+private fun shareMessageText(context: Context, text: String, onToast: (String) -> Unit) {
+    try {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Share AY AI response")
+        context.startActivity(chooser)
+    } catch (_: Exception) {
+        onToast("Unable to open share sheet.")
+    }
 }
