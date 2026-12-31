@@ -17,5 +17,9 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertTrue("Expected non-blank app_name", appName.isNotBlank())
+    assertTrue(
+      "Expected FirebaseApp to initialize from google-services.json resources",
+      com.example.core.ensureFirebaseInitialized(context)
+    )
   }
 }

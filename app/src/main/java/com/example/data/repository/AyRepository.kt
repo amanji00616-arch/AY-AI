@@ -7,6 +7,7 @@ import com.example.core.AssistantLanguage
 import com.example.core.AssistantTone
 import com.example.core.CryptoManager
 import com.example.core.ensureFirebaseInitialized
+import com.example.core.lastFirebaseInitError
 import com.example.data.ai.AiStreamEvent
 import com.example.data.ai.AttachedPayload
 import com.example.data.ai.ChatCompletionRequest
@@ -42,7 +43,7 @@ class AyRepository(
         val statusMessage = if (firebaseReady) {
             "Ready via Firebase App Check (no API key required)"
         } else {
-            "FirebaseApp not initialized in this build (missing app/google-services.json). Add a BYO API key below or rebuild with google-services.json."
+            lastFirebaseInitError ?: "FirebaseApp not initialized in this build. Add a BYO API key below or rebuild with app/google-services.json."
         }
         if (dao.countProviders() == 0) {
             dao.insertProvider(
@@ -63,7 +64,7 @@ class AyRepository(
             )
         } else {
             val builtIn = dao.getProvidersList().firstOrNull { it.isBuiltIn }
-            if (builtIn != null && builtIn.lastTestStatus != status) {
+            if (builtIn != null && (builtIn.lastTestStatus != status || builtIn.lastTestMessage != statusMessage)) {
                 dao.updateProvider(
                     builtIn.copy(
                         lastTestStatus = status,

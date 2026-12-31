@@ -505,10 +505,14 @@ private fun WelcomeHeroView(
             Spacer(Modifier.height(14.dp))
 
             // Active Provider status pill
+            val needsSetup = activeProvider?.lastTestStatus == "error"
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                color = if (needsSetup) WarningAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    if (needsSetup) WarningAmber else MaterialTheme.colorScheme.outline
+                ),
                 modifier = Modifier.clickable(onClick = onOpenApiSettings)
             ) {
                 Row(
@@ -519,11 +523,15 @@ private fun WelcomeHeroView(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(SuccessMint)
+                            .background(if (needsSetup) WarningAmber else SuccessMint)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "${activeProvider?.name ?: "Built-in Gemini"} • ${settings.language.label}",
+                        text = if (needsSetup) {
+                            "${activeProvider?.name ?: "Built-in Gemini"} needs setup • Tap to add API key"
+                        } else {
+                            "${activeProvider?.name ?: "Built-in Gemini"} • ${settings.language.label}"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )

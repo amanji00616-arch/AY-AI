@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.core.ensureFirebaseInitialized
+import com.example.core.lastFirebaseInitError
 import com.example.data.local.MessageEntity
 import com.example.data.local.MessageRole
 import com.google.firebase.Firebase
@@ -69,9 +70,9 @@ class FirebaseAiService(
             }
         }
         if (!ready) {
-            throw IllegalStateException(
-                "Built-in Gemini is unavailable in this APK because FirebaseApp is not initialized (app/google-services.json was missing when this APK was built). You can rebuild with app/google-services.json included, or switch to your own API key in API Management."
-            )
+            val detail = lastFirebaseInitError
+                ?: "Built-in Gemini is unavailable because FirebaseApp is not initialized in this APK. Include app/google-services.json when building, or switch to your own API key in API Management."
+            throw IllegalStateException(detail)
         }
     }
 
