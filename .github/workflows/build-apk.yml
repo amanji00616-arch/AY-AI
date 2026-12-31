@@ -94,6 +94,29 @@ jobs:
           fi
           echo "Temporary debug keystore is ready."
 
+      - name: Check Firebase config (google-services.json)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f "app/google-services.json" && -s "app/google-services.json" ]]; then
+            echo "Found app/google-services.json; Firebase resources will be packaged into the APK."
+            if [[ -f "app/src/main/res/values/firebase_applet_config.xml" ]]; then
+              echo "Found app/src/main/res/values/firebase_applet_config.xml."
+            else
+              echo "::warning::app/src/main/res/values/firebase_applet_config.xml is missing; release App Check reCAPTCHA key will be absent."
+            fi
+          else
+            echo "::warning::app/google-services.json is missing from this repository. Built-in Gemini (Firebase) will NOT initialize in this APK; users must enter their own API key in API Management."
+            {
+              echo "### Firebase Config Notice"
+              echo ""
+              echo "- \`app/google-services.json\` was **not found** in the repository during this build."
+              echo "- The APK still builds and works with **BYO API keys** inside **API Management** (Google Gemini, OpenAI-compatible, Groq, etc.)."
+              echo "- To enable Built-in Gemini (Firebase) in GitHub builds, commit \`app/google-services.json\` and \`app/src/main/res/values/firebase_applet_config.xml\`."
+              echo ""
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
       - name: Build debug APK
         shell: bash
         run: |

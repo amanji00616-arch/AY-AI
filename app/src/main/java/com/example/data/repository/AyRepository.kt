@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import com.example.core.AppPrefs
 import com.example.core.AssistantLanguage
 import com.example.core.AssistantTone
+import com.example.core.AyIdentityHelper
 import com.example.core.CryptoManager
 import com.example.core.ensureFirebaseInitialized
 import com.example.core.lastFirebaseInitError
@@ -63,7 +64,8 @@ class AyRepository(
                 )
             )
         } else {
-            val builtIn = dao.getProvidersList().firstOrNull { it.isBuiltIn }
+            val allProviders = dao.getProvidersList()
+            val builtIn = allProviders.firstOrNull { it.isBuiltIn }
             if (builtIn != null && (builtIn.lastTestStatus != status || builtIn.lastTestMessage != statusMessage)) {
                 dao.updateProvider(
                     builtIn.copy(
@@ -73,9 +75,16 @@ class AyRepository(
                     )
                 )
             }
-            if (dao.getActiveProvider() == null) {
-                val first = dao.getProvidersList().firstOrNull()
-                if (first != null) dao.setActiveProvider(first.id)
+            val active = dao.getActiveProvider()
+            if (active == null) {
+                val fallback = allProviders.firstOrNull { !it.isBuiltIn && it.encryptedApiKey.isNotBlank() }
+                    ?: allProviders.firstOrNull()
+                if (fallback != null) dao.setActiveProvider(fallback.id)
+            } else if (!firebaseReady && active.isBuiltIn) {
+                // If Built-in Gemini lacks google-services.json in a standalone APK, automatically
+                // use any configured BYO provider instead of stranding the user on an error.
+                val readyByo = allProviders.firstOrNull { !it.isBuiltIn && it.encryptedApiKey.isNotBlank() }
+                if (readyByo != null) dao.setActiveProvider(readyByo.id)
             }
         }
     }
@@ -230,6 +239,14 @@ class AyRepository(
         attachment: AttachedPayload?,
         webContextBlock: String
     ): Flow<AiStreamEvent> = flow {
+        if (attachment == null) {
+            val directIdentityReply = AyIdentityHelper.matchDirectIdentityReply(userPrompt, prefs.language)
+            if (directIdentityReply != null) {
+                emit(AiStreamEvent.Delta(directIdentityReply, AyIdentityHelper.ASSISTANT_NAME))
+                emit(AiStreamEvent.Completed(directIdentityReply, AyIdentityHelper.ASSISTANT_NAME))
+                return@flow
+            }
+        }
         val systemPrompt = buildSystemPrompt()
         val request = ChatCompletionRequest(
             provider = provider,
@@ -263,7 +280,9 @@ class AyRepository(
         }
         val memories = if (prefs.memoryEnabled) dao.getEnabledMemories() else emptyList()
         return buildString {
-            append("You are AY AI Assistant, a knowledgeable, accurate, and friendly personal AI assistant. ")
+            append(AyIdentityHelper.buildIdentitySystemInstruction())
+            append("\n\n")
+            append("You are ${AyIdentityHelper.ASSISTANT_NAME}, a knowledgeable, accurate, and friendly personal AI assistant developed by ${AyIdentityHelper.DEVELOPER_NAME}. ")
             append(langHint).append(" ")
             append(toneHint).append(" ")
             append("When writing code, use fenced markdown code blocks with the language tag (e.g. ```kotlin, ```python, ```html, ```js) and prioritize clean, secure, bug-free solutions. Never claim to have executed untrusted code. ")

@@ -102,6 +102,9 @@ fun ApiProvidersScreen(
 
     var editingProvider by remember { mutableStateOf<ApiProviderEntity?>(null) }
     var showEditor by remember { mutableStateOf(false) }
+    val builtInNeedsConfig = remember(providers) {
+        providers.firstOrNull { it.isBuiltIn }?.lastTestStatus == "error"
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -143,6 +146,41 @@ fun ApiProvidersScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (builtInNeedsConfig) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = WarningAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.6f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Use Your Own Gemini API Key",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "This APK was built without app/google-services.json, so Built-in Gemini (Firebase) is unavailable. Add your own Google Gemini API key below to chat immediately — no Firebase required.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    editingProvider = com.example.core.AyIdentityHelper.createByoGeminiTemplate()
+                                    showEditor = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Add Google Gemini API Key")
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -198,7 +236,7 @@ fun ApiProvidersScreen(
             onDismiss = { showEditor = false },
             onSave = { name, type, baseUrl, modelId, imgModelId, key, vision, imgGen, active ->
                 onSave(
-                    editingProvider?.id,
+                    editingProvider?.id?.takeIf { it > 0L },
                     name,
                     type,
                     baseUrl,
@@ -473,6 +511,25 @@ private fun ProviderEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!isBuiltIn && selectedType == ProviderType.GEMINI_REST) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite").forEach { preset ->
+                            FilterChip(
+                                selected = modelId == preset,
+                                onClick = { modelId = preset },
+                                label = {
+                                    Text(
+                                        preset.removePrefix("gemini-"),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = imageModelId,
