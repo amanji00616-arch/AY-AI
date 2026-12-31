@@ -6,6 +6,7 @@ import com.example.core.AppPrefs
 import com.example.core.AssistantLanguage
 import com.example.core.AssistantTone
 import com.example.core.CryptoManager
+import com.example.core.ensureFirebaseInitialized
 import com.example.data.ai.AiStreamEvent
 import com.example.data.ai.AttachedPayload
 import com.example.data.ai.ChatCompletionRequest
@@ -31,11 +32,18 @@ class AyRepository(
     private val context: Context,
     private val dao: AyDao,
     val prefs: AppPrefs,
-    private val firebaseAi: FirebaseAiService = FirebaseAiService(),
+    private val firebaseAi: FirebaseAiService = FirebaseAiService(context.applicationContext),
     private val externalAi: ExternalAiService = ExternalAiService(),
     private val webSearch: WebSearchService = WebSearchService()
 ) {
     suspend fun ensureDefaultProviderSeeded() {
+        val firebaseReady = ensureFirebaseInitialized(context)
+        val status = if (firebaseReady) "ok" else "error"
+        val statusMessage = if (firebaseReady) {
+            "Ready via Firebase App Check (no API key required)"
+        } else {
+            "FirebaseApp not initialized in this build (missing app/google-services.json). Add a BYO API key below or rebuild with google-services.json."
+        }
         if (dao.countProviders() == 0) {
             dao.insertProvider(
                 ApiProviderEntity(
@@ -49,13 +57,25 @@ class AyRepository(
                     supportsImageGen = true,
                     isBuiltIn = true,
                     isActive = true,
-                    lastTestStatus = "ok",
-                    lastTestMessage = "Ready via Firebase App Check (no API key required)"
+                    lastTestStatus = status,
+                    lastTestMessage = statusMessage
                 )
             )
-        } else if (dao.getActiveProvider() == null) {
-            val first = dao.getProvidersList().firstOrNull()
-            if (first != null) dao.setActiveProvider(first.id)
+        } else {
+            val builtIn = dao.getProvidersList().firstOrNull { it.isBuiltIn }
+            if (builtIn != null && builtIn.lastTestStatus != status) {
+                dao.updateProvider(
+                    builtIn.copy(
+                        lastTestStatus = status,
+                        lastTestMessage = statusMessage,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            if (dao.getActiveProvider() == null) {
+                val first = dao.getProvidersList().firstOrNull()
+                if (first != null) dao.setActiveProvider(first.id)
+            }
         }
     }
 

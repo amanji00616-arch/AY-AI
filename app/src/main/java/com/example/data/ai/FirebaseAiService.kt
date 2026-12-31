@@ -1,10 +1,13 @@
 package com.example.data.ai
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.core.ensureFirebaseInitialized
 import com.example.data.local.MessageEntity
 import com.example.data.local.MessageRole
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -25,7 +28,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 
-class FirebaseAiService {
+class FirebaseAiService(
+    private val context: Context? = null
+) {
     companion object {
         private const val TAG = "FirebaseAiService"
         const val PRIMARY_MODEL = "gemini-4-hydrogen"
@@ -52,23 +57,44 @@ class FirebaseAiService {
         )
     }
 
+    private fun requireFirebaseReady() {
+        val ready = if (context != null) {
+            ensureFirebaseInitialized(context)
+        } else {
+            try {
+                FirebaseApp.getInstance()
+                true
+            } catch (_: IllegalStateException) {
+                false
+            }
+        }
+        if (!ready) {
+            throw IllegalStateException(
+                "Built-in Gemini is unavailable in this APK because FirebaseApp is not initialized (app/google-services.json was missing when this APK was built). You can rebuild with app/google-services.json included, or switch to your own API key in API Management."
+            )
+        }
+    }
+
     private fun buildTextModel(
         modelName: String,
         level: ThinkingLevel,
         systemPrompt: String
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = modelName,
-        generationConfig = generationConfig {
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
+    ): GenerativeModel {
+        requireFirebaseReady()
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = if (systemPrompt.isNotBlank()) {
+                content { text(systemPrompt) }
+            } else {
+                null
             }
-        },
-        systemInstruction = if (systemPrompt.isNotBlank()) {
-            content { text(systemPrompt) }
-        } else {
-            null
-        }
-    )
+        )
+    }
 
     private fun isTransientFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
@@ -227,6 +253,7 @@ class FirebaseAiService {
         modelId: String,
         inputBitmap: Bitmap? = null
     ): ImageGenResult {
+        requireFirebaseReady()
         val resolvedModel = modelId.trim().ifBlank { DEFAULT_IMAGE_MODEL }
         val config = generationConfig {
             responseModalities = listOf(ResponseModality.IMAGE)
