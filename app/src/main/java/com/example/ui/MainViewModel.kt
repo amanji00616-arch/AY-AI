@@ -1,16 +1,22 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AppAccentColor
+import com.example.core.AppFontScale
 import com.example.core.AppPrefs
 import com.example.core.AppThemeMode
 import com.example.core.AssistantLanguage
 import com.example.core.AssistantMode
 import com.example.core.AssistantTone
+import com.example.core.ChatBubbleStyle
+import com.example.core.ConnectionStatus
 import com.example.core.NetworkMonitor
 import com.example.core.PersonalityStyle
 import com.example.core.ResponseLength
@@ -29,12 +35,17 @@ import com.example.data.local.MessageEntity
 import com.example.data.local.MessageRole
 import com.example.data.local.NoteEntity
 import com.example.data.local.ProviderType
+import com.example.data.local.StudySessionEntity
+import com.example.data.local.TaskCategory
 import com.example.data.local.TaskEntity
+import com.example.data.local.TaskPriority
 import com.example.data.local.WebSource
 import com.example.data.repository.AyRepository
 import com.example.data.voice.VoiceGender
 import com.example.data.voice.VoiceManager
 import com.example.data.voice.VoiceUiState
+import com.example.ui.components.OrbState
+import com.example.ui.components.resolveOrbState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -46,19 +57,25 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class AppDestination(val title: String) {
+    HOME("Home Dashboard"),
+    VOICE_ORB("AY Voice Orb"),
+    SMART_HUB("Smart Hub & Study"),
     CHAT("AY AI Assistant"),
     LIFE_MANAGER("Life Manager & Offline"),
+    TOOLS_CENTER("Smart Tools & Focus"),
     IMAGE_STUDIO("Image Studio"),
     MEMORY("Memory Vault"),
     API_PROVIDERS("API Management"),
     PRIVACY_CENTER("Privacy Center"),
     SETTINGS("Settings & Privacy"),
+    ABOUT("Profile, Help & About"),
     PLANS("Free & Roadmap")
 }
 
@@ -70,7 +87,19 @@ sealed interface ImageStudioUiState {
 }
 
 data class SettingsSnapshot(
-    val themeMode: AppThemeMode = AppThemeMode.DEEP_NAVY,
+    val themeMode: AppThemeMode = AppThemeMode.GALAXY_FUSION,
+    val accentColor: AppAccentColor = AppAccentColor.ELECTRIC_BLUE,
+    val fontScale: AppFontScale = AppFontScale.NORMAL,
+    val chatBubbleStyle: ChatBubbleStyle = ChatBubbleStyle.GLASS,
+    val userDisplayName: String = "",
+    val onboardingCompleted: Boolean = false,
+    val notificationsEnabled: Boolean = true,
+    val lowDataMode: Boolean = false,
+    val dashboardShowBrief: Boolean = true,
+    val dashboardShowTasks: Boolean = true,
+    val dashboardShowNotes: Boolean = true,
+    val dashboardShowRecent: Boolean = true,
+    val dashboardQuickActionIds: String = AppPrefs.DEFAULT_QUICK_ACTIONS,
     val language: AssistantLanguage = AssistantLanguage.AUTO,
     val tone: AssistantTone = AssistantTone.BALANCED,
     val personalityStyle: PersonalityStyle = PersonalityStyle.FRIENDLY_WITTY,
@@ -85,6 +114,8 @@ data class SettingsSnapshot(
     val webSearchCx: String = "",
     val webSearchReady: Boolean = false,
     val ttsSpeechRate: Float = 1.0f,
+    val ttsPitch: Float = 1.0f,
+    val ttsVolume: Float = 1.0f,
     val ttsVoiceName: String = "",
     val voiceEnabled: Boolean = true,
     val autoSpeakEnabled: Boolean = false,
@@ -107,8 +138,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _showSplash = MutableStateFlow(true)
     val showSplash: StateFlow<Boolean> = _showSplash.asStateFlow()
 
-    private val _destination = MutableStateFlow(AppDestination.CHAT)
+    private val _destination = MutableStateFlow(AppDestination.HOME)
     val destination: StateFlow<AppDestination> = _destination.asStateFlow()
+
+    private val _toolsInitialTab = MutableStateFlow(0)
+    val toolsInitialTab: StateFlow<Int> = _toolsInitialTab.asStateFlow()
+
+    private val _lastRequestHadApiError = MutableStateFlow(false)
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -164,6 +200,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flatMapLatest { q -> repository.observeConversations(q) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val archivedConversations: StateFlow<List<ConversationEntity>> = repository.observeArchivedConversations()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val activeMessages: StateFlow<List<MessageEntity>> = _activeConversationId
         .flatMapLatest { id ->
             if (id == null) flowOf(emptyList()) else repository.observeMessages(id)
@@ -185,6 +224,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val notes: StateFlow<List<NoteEntity>> = repository.observeNotes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val studySessions: StateFlow<List<StudySessionEntity>> = repository.observeStudySessions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val connectionStatus: StateFlow<ConnectionStatus> = combine(
+        isOnline,
+        _isGenerating,
+        _lastRequestHadApiError
+    ) { online, generating, hadError ->
+        when {
+            !online -> ConnectionStatus.OFFLINE
+            generating -> ConnectionStatus.CONNECTING
+            hadError -> ConnectionStatus.API_ERROR
+            else -> ConnectionStatus.ONLINE
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ConnectionStatus.ONLINE)
+
+    val orbState: StateFlow<OrbState> = combine(
+        combine(isOnline, voiceState, _isGenerating) { online, voice, generating ->
+            Triple(online, voice, generating)
+        },
+        combine(_isSearchingWeb, connectionStatus, activeMessages) { searching, status, msgs ->
+            Triple(searching, status, msgs.lastOrNull { it.role == MessageRole.ASSISTANT.raw }?.isError == true)
+        }
+    ) { (online, voice, generating), (searching, status, lastIsError) ->
+        resolveOrbState(
+            isOnline = online,
+            voiceState = voice,
+            isGenerating = generating,
+            isSearchingWeb = searching,
+            connectionStatus = status,
+            lastAssistantIsError = lastIsError
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OrbState.IDLE)
+
     private val _savedFiles = MutableStateFlow<List<FileAttachmentHelper.SavedLocalFile>>(emptyList())
     val savedFiles: StateFlow<List<FileAttachmentHelper.SavedLocalFile>> = _savedFiles.asStateFlow()
 
@@ -196,7 +269,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             voiceManager.applyTtsSettings(
                 rate = prefs.ttsSpeechRate,
                 voiceName = prefs.ttsVoiceName,
-                preferredGender = VoiceGender.fromId(prefs.voiceGenderId)
+                preferredGender = VoiceGender.fromId(prefs.voiceGenderId),
+                pitch = prefs.ttsPitch,
+                volume = prefs.ttsVolume
             )
             refreshSavedFiles()
         }
@@ -241,9 +316,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openToolsCenter(tab: Int = 0) {
+        _toolsInitialTab.value = tab.coerceIn(0, 3)
+        _destination.value = AppDestination.TOOLS_CENTER
+    }
+
     fun togglePinConversation(conversation: ConversationEntity) {
         viewModelScope.launch {
             repository.togglePinConversation(conversation)
+        }
+    }
+
+    fun toggleArchiveConversation(conversation: ConversationEntity) {
+        viewModelScope.launch {
+            repository.toggleArchiveConversation(conversation)
+            emitToast(if (conversation.isArchived) "Conversation unarchived" else "Conversation archived")
+        }
+    }
+
+    fun exportConversation(conversationId: Long, context: Context) {
+        viewModelScope.launch {
+            val exported = repository.exportConversationAsText(conversationId)
+            if (exported.isBlank()) {
+                emitToast("No messages to export yet.")
+                return@launch
+            }
+            try {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "AY AI Assistant Chat Export")
+                    putExtra(Intent.EXTRA_TEXT, exported)
+                }
+                val chooser = Intent.createChooser(shareIntent, "Export conversation")
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(chooser)
+            } catch (_: Exception) {
+                emitToast("Unable to open share sheet.")
+            }
         }
     }
 
@@ -432,6 +541,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         @Suppress("UNUSED_PARAMETER") retryUserMsgId: Long
     ) {
         _isGenerating.value = true
+        _lastRequestHadApiError.value = false
         _streamingText.value = ""
         _streamingModelName.value = ""
         _activeWebSources.value = emptyList()
@@ -460,7 +570,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val provider = repository.getActiveProvider()
             _streamingModelName.value = provider.modelId
 
-            if (onlineNow && prefs.webSearchEnabled) {
+            if (onlineNow && prefs.webSearchEnabled && !prefs.lowDataMode) {
                 if (!prefs.isWebSearchReady()) {
                     emitToast("Web search is ON but no search API key is set. Answering with general knowledge.")
                 } else {
@@ -518,10 +628,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         usedWebSearch = webSources.isNotEmpty()
                     )
                 )
+                if (finalModel == "Error") {
+                    _lastRequestHadApiError.value = true
+                }
                 if (prefs.voiceEnabled && prefs.autoSpeakEnabled && finalModel != "Error") {
                     voiceManager.speakMessage(savedMsgId, finalText, prefs.language.speechTag)
                 }
             } else {
+                _lastRequestHadApiError.value = true
                 repository.insertMessage(
                     MessageEntity(
                         conversationId = convId,
@@ -534,6 +648,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "AI generation timed out", e)
+            _lastRequestHadApiError.value = true
             repository.insertMessage(
                 MessageEntity(
                     conversationId = convId,
@@ -546,6 +661,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "AI generation failed", e)
+            _lastRequestHadApiError.value = true
             repository.insertMessage(
                 MessageEntity(
                     conversationId = convId,
@@ -574,6 +690,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopVoiceInput() {
         voiceManager.stopListening()
+    }
+
+    fun finishVoiceListening() {
+        voiceManager.finishListening()
+    }
+
+    fun clearVoiceError() {
+        voiceManager.clearSttError()
+    }
+
+    fun startVoiceInputAndSend(): Boolean {
+        val tag = prefs.language.speechTag
+        return voiceManager.startListening(tag) { transcript ->
+            val clean = transcript.trim()
+            if (clean.isNotBlank()) {
+                sendPrompt(clean)
+            }
+        }
+    }
+
+    fun handleExternalSpeechMatches(matches: List<String>?) {
+        voiceManager.handleExternalRecognitionResult(matches) { transcript ->
+            val clean = transcript.trim()
+            if (clean.isNotBlank()) {
+                sendPrompt(clean)
+            }
+        }
+    }
+
+    fun stopAllVoiceAndGeneration() {
+        voiceManager.stopListening()
+        voiceManager.stopSpeaking()
+        stopGeneration()
+    }
+
+    fun toggleSpeakLastAssistantMessage() {
+        val lastMsg = activeMessages.value.lastOrNull { it.role == MessageRole.ASSISTANT.raw }
+        if (lastMsg == null) {
+            emitToast("No AY reply to read aloud yet.")
+            return
+        }
+        speakMessage(lastMsg)
+    }
+
+    fun launchHubPrompt(prompt: String, mode: AssistantMode) {
+        prefs.activeMode = mode
+        refreshSettings()
+        startNewChat()
+        sendPrompt(prompt)
     }
 
     fun speakMessage(message: MessageEntity) {
@@ -606,13 +771,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateTtsRate(rate: Float) {
         prefs.ttsSpeechRate = rate
-        voiceManager.applyTtsSettings(rate, prefs.ttsVoiceName, VoiceGender.fromId(prefs.voiceGenderId))
+        voiceManager.applyTtsSettings(
+            rate = rate,
+            voiceName = prefs.ttsVoiceName,
+            preferredGender = VoiceGender.fromId(prefs.voiceGenderId),
+            pitch = prefs.ttsPitch,
+            volume = prefs.ttsVolume
+        )
         refreshSettings()
+    }
+
+    fun updateTtsPitch(pitch: Float) {
+        prefs.ttsPitch = pitch
+        voiceManager.applyTtsSettings(
+            rate = prefs.ttsSpeechRate,
+            voiceName = prefs.ttsVoiceName,
+            preferredGender = VoiceGender.fromId(prefs.voiceGenderId),
+            pitch = pitch,
+            volume = prefs.ttsVolume
+        )
+        refreshSettings()
+    }
+
+    fun updateTtsVolume(volume: Float) {
+        prefs.ttsVolume = volume
+        voiceManager.applyTtsSettings(
+            rate = prefs.ttsSpeechRate,
+            voiceName = prefs.ttsVoiceName,
+            preferredGender = VoiceGender.fromId(prefs.voiceGenderId),
+            pitch = prefs.ttsPitch,
+            volume = volume
+        )
+        refreshSettings()
+    }
+
+    fun refreshVoices() {
+        voiceManager.refreshVoices()
+        emitToast("Refreshing available device voices…")
     }
 
     fun updateTtsVoice(voiceName: String) {
         prefs.ttsVoiceName = voiceName
-        voiceManager.applyTtsSettings(prefs.ttsSpeechRate, voiceName, VoiceGender.fromId(prefs.voiceGenderId))
+        voiceManager.applyTtsSettings(
+            rate = prefs.ttsSpeechRate,
+            voiceName = voiceName,
+            preferredGender = VoiceGender.fromId(prefs.voiceGenderId),
+            pitch = prefs.ttsPitch,
+            volume = prefs.ttsVolume
+        )
         refreshSettings()
     }
 
@@ -620,7 +826,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prefs.voiceGenderId = gender.id
         // Clear manual voice override so gender preference actually selects the best matching voice
         prefs.ttsVoiceName = ""
-        voiceManager.applyTtsSettings(prefs.ttsSpeechRate, "", gender)
+        voiceManager.applyTtsSettings(
+            rate = prefs.ttsSpeechRate,
+            voiceName = "",
+            preferredGender = gender,
+            pitch = prefs.ttsPitch,
+            volume = prefs.ttsVolume
+        )
         refreshSettings()
     }
 
@@ -638,9 +850,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Tasks & Reminders
     fun saveTask(task: TaskEntity) {
         viewModelScope.launch {
-            repository.saveTask(task)
-            emitToast(if (task.reminderEnabled && !task.isCompleted) "Task & reminder saved" else "Task saved")
+            val effectiveTask = if (prefs.notificationsEnabled) task else task.copy(reminderEnabled = false)
+            repository.saveTask(effectiveTask)
+            val msg = when {
+                effectiveTask.reminderEnabled && !effectiveTask.isCompleted -> "Task & reminder saved"
+                task.reminderEnabled && !prefs.notificationsEnabled -> "Task saved (notifications are turned OFF in Settings)"
+                else -> "Task saved"
+            }
+            emitToast(msg)
         }
+    }
+
+    fun saveTaskFromAi(title: String, description: String) {
+        saveTask(
+            TaskEntity(
+                title = title,
+                description = description.take(500),
+                category = TaskCategory.PERSONAL.raw,
+                priority = TaskPriority.MEDIUM.raw,
+                dueAtMillis = null,
+                reminderEnabled = false
+            )
+        )
     }
 
     fun deleteTask(task: TaskEntity) {
@@ -658,10 +889,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveNoteFromAi(title: String, content: String) {
+        saveNote(
+            NoteEntity(
+                title = title,
+                content = content,
+                category = "AI Notes",
+                isPinned = false
+            )
+        )
+    }
+
     fun deleteNote(note: NoteEntity) {
         viewModelScope.launch {
             repository.deleteNote(note)
             emitToast("Note deleted")
+        }
+    }
+
+    // Study Planner
+    fun saveStudySession(session: StudySessionEntity) {
+        viewModelScope.launch {
+            repository.saveStudySession(session)
+            emitToast("Study item saved")
+        }
+    }
+
+    fun deleteStudySession(session: StudySessionEntity) {
+        viewModelScope.launch {
+            repository.deleteStudySession(session)
+            emitToast("Study item deleted")
         }
     }
 
@@ -767,6 +1024,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Settings
     fun updateTheme(mode: AppThemeMode) {
         prefs.themeMode = mode
+        refreshSettings()
+    }
+
+    fun updateAccentColor(accent: AppAccentColor) {
+        prefs.accentColor = accent
+        refreshSettings()
+    }
+
+    fun updateFontScale(scale: AppFontScale) {
+        prefs.fontScale = scale
+        refreshSettings()
+    }
+
+    fun updateChatStyle(style: ChatBubbleStyle) {
+        prefs.chatBubbleStyle = style
+        refreshSettings()
+    }
+
+    fun toggleNotifications(enabled: Boolean) {
+        prefs.notificationsEnabled = enabled
+        refreshSettings()
+    }
+
+    fun toggleLowDataMode(enabled: Boolean) {
+        prefs.lowDataMode = enabled
+        refreshSettings()
+        emitToast(if (enabled) "Low-Data Mode ON (shorter context, web search paused)" else "Low-Data Mode OFF")
+    }
+
+    fun exportBackup(uri: Uri, context: Context) {
+        viewModelScope.launch {
+            runCatching {
+                val json = repository.exportBackupJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("Unable to open destination file.")
+            }.onSuccess {
+                emitToast("Backup exported (API keys excluded for safety)")
+            }.onFailure {
+                emitToast(it.localizedMessage ?: "Failed to export backup.")
+            }
+        }
+    }
+
+    fun importBackup(uri: Uri, context: Context) {
+        viewModelScope.launch {
+            val raw = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                } ?: error("Unable to read selected backup file.")
+            }.getOrElse {
+                emitToast(it.localizedMessage ?: "Failed to read backup file.")
+                return@launch
+            }
+            repository.importBackupJson(raw)
+                .onSuccess { res ->
+                    emitToast("Restored ${res.totalItems} items (${res.conversations} chats, ${res.notes} notes, ${res.tasks} tasks)")
+                }
+                .onFailure {
+                    emitToast(it.localizedMessage ?: "Invalid backup JSON file.")
+                }
+        }
+    }
+
+    fun updateUserDisplayName(name: String) {
+        prefs.userDisplayName = name
+        refreshSettings()
+        emitToast("Profile name updated")
+    }
+
+    fun completeOnboarding(name: String) {
+        if (name.isNotBlank()) prefs.userDisplayName = name
+        prefs.onboardingCompleted = true
+        refreshSettings()
+    }
+
+    fun updateDashboardPrefs(
+        showBrief: Boolean,
+        showTasks: Boolean,
+        showNotes: Boolean,
+        showRecent: Boolean,
+        quickActionIds: String
+    ) {
+        prefs.dashboardShowBrief = showBrief
+        prefs.dashboardShowTasks = showTasks
+        prefs.dashboardShowNotes = showNotes
+        prefs.dashboardShowRecent = showRecent
+        prefs.dashboardQuickActionIds = quickActionIds
         refreshSettings()
     }
 
@@ -922,6 +1267,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun readSettingsSnapshot() = SettingsSnapshot(
         themeMode = prefs.themeMode,
+        accentColor = prefs.accentColor,
+        fontScale = prefs.fontScale,
+        chatBubbleStyle = prefs.chatBubbleStyle,
+        userDisplayName = prefs.userDisplayName,
+        onboardingCompleted = prefs.onboardingCompleted,
+        notificationsEnabled = prefs.notificationsEnabled,
+        lowDataMode = prefs.lowDataMode,
+        dashboardShowBrief = prefs.dashboardShowBrief,
+        dashboardShowTasks = prefs.dashboardShowTasks,
+        dashboardShowNotes = prefs.dashboardShowNotes,
+        dashboardShowRecent = prefs.dashboardShowRecent,
+        dashboardQuickActionIds = prefs.dashboardQuickActionIds,
         language = prefs.language,
         tone = prefs.tone,
         personalityStyle = prefs.personalityStyle,
@@ -936,6 +1293,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         webSearchCx = prefs.webSearchCx,
         webSearchReady = prefs.isWebSearchReady(),
         ttsSpeechRate = prefs.ttsSpeechRate,
+        ttsPitch = prefs.ttsPitch,
+        ttsVolume = prefs.ttsVolume,
         ttsVoiceName = prefs.ttsVoiceName,
         voiceEnabled = prefs.voiceEnabled,
         autoSpeakEnabled = prefs.autoSpeakEnabled,

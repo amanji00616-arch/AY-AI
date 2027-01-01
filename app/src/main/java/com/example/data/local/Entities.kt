@@ -147,7 +147,8 @@ data class ConversationEntity(
     val title: String,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false
 )
 
 @Entity(
@@ -240,3 +241,28 @@ data class NoteEntity(
     val isPinned: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+enum class StudyKind(val raw: String, val label: String) {
+    STUDY("study", "Study Session"),
+    HOMEWORK("homework", "Homework"),
+    REVISION("revision", "Revision"),
+    TEST_PREP("test_prep", "Test Prep");
+
+    companion object {
+        fun fromRaw(raw: String?): StudyKind =
+            entries.firstOrNull { it.raw == raw } ?: STUDY
+    }
+}
+
+@Entity(tableName = "study_sessions")
+data class StudySessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val subject: String,
+    val topic: String,
+    val kind: String = StudyKind.STUDY.raw,
+    val durationMinutes: Int = 30,
+    val dueAtMillis: Long? = null,
+    val isCompleted: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+

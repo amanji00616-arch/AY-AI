@@ -3,13 +3,55 @@ package com.example.core
 import android.content.Context
 import android.content.SharedPreferences
 
-enum class AppThemeMode(val id: String, val label: String) {
-    DEEP_NAVY("deep_navy", "Deep Navy"),
-    OLED_BLACK("oled_black", "OLED Midnight"),
-    LIGHT_ICE("light_ice", "Clean Light");
+enum class AppThemeMode(val id: String, val label: String, val subtitle: String, val isLight: Boolean = false) {
+    GALAXY_FUSION("galaxy_fusion", "Galaxy Fusion", "Blue • Purple • Pink • Cyan"),
+    OCEAN_NEON("ocean_neon", "Ocean Neon", "Sky Blue • Cyan • Teal"),
+    PURPLE_DREAM("purple_dream", "Purple Dream", "Purple • Violet • Lavender • Pink"),
+    CYBER_NIGHT("cyber_night", "Cyber Night", "Electric Blue • Magenta • Space"),
+    AURORA("aurora", "Aurora", "Teal • Mint • Cyan • Purple"),
+    ROYAL_COSMIC("royal_cosmic", "Royal Cosmic", "Purple • Gold • Blue • Midnight"),
+    CLEAN_LIGHT("clean_light", "Clean Light", "Soft White • Sky • Lavender", isLight = true);
 
     companion object {
-        fun fromId(id: String?): AppThemeMode = entries.firstOrNull { it.id == id } ?: DEEP_NAVY
+        fun fromId(id: String?): AppThemeMode = when (id) {
+            "deep_navy" -> GALAXY_FUSION
+            "oled_black" -> CYBER_NIGHT
+            "light_ice" -> CLEAN_LIGHT
+            else -> entries.firstOrNull { it.id == id } ?: GALAXY_FUSION
+        }
+    }
+}
+
+enum class AppAccentColor(val id: String, val label: String) {
+    ELECTRIC_BLUE("electric_blue", "Electric Blue"),
+    CYBER_PURPLE("cyber_purple", "Royal Purple"),
+    QUANTUM_CYAN("quantum_cyan", "Galaxy Cyan"),
+    NEON_PINK("neon_pink", "Neon Pink"),
+    EMERALD_PULSE("emerald_pulse", "Teal Mint"),
+    SOFT_GOLD("soft_gold", "Soft Gold");
+
+    companion object {
+        fun fromId(id: String?): AppAccentColor = entries.firstOrNull { it.id == id } ?: ELECTRIC_BLUE
+    }
+}
+
+enum class AppFontScale(val id: String, val label: String, val multiplier: Float) {
+    SMALL("small", "Compact", 0.92f),
+    NORMAL("normal", "Standard", 1.0f),
+    LARGE("large", "Large", 1.12f);
+
+    companion object {
+        fun fromId(id: String?): AppFontScale = entries.firstOrNull { it.id == id } ?: NORMAL
+    }
+}
+
+enum class ChatBubbleStyle(val id: String, val label: String) {
+    GLASS("glass", "Glass 3D"),
+    ELEVATED("elevated", "Solid Card"),
+    COMPACT("compact", "Clean Minimal");
+
+    companion object {
+        fun fromId(id: String?): ChatBubbleStyle = entries.firstOrNull { it.id == id } ?: GLASS
     }
 }
 
@@ -51,8 +93,58 @@ class AppPrefs(context: Context) {
         context.applicationContext.getSharedPreferences("ay_ai_prefs", Context.MODE_PRIVATE)
 
     var themeMode: AppThemeMode
-        get() = AppThemeMode.fromId(prefs.getString(KEY_THEME, AppThemeMode.DEEP_NAVY.id))
+        get() = AppThemeMode.fromId(prefs.getString(KEY_THEME, AppThemeMode.GALAXY_FUSION.id))
         set(value) = prefs.edit().putString(KEY_THEME, value.id).apply()
+
+    var accentColor: AppAccentColor
+        get() = AppAccentColor.fromId(prefs.getString(KEY_ACCENT, AppAccentColor.ELECTRIC_BLUE.id))
+        set(value) = prefs.edit().putString(KEY_ACCENT, value.id).apply()
+
+    var fontScale: AppFontScale
+        get() = AppFontScale.fromId(prefs.getString(KEY_FONT_SCALE, AppFontScale.NORMAL.id))
+        set(value) = prefs.edit().putString(KEY_FONT_SCALE, value.id).apply()
+
+    var chatBubbleStyle: ChatBubbleStyle
+        get() = ChatBubbleStyle.fromId(prefs.getString(KEY_CHAT_STYLE, ChatBubbleStyle.GLASS.id))
+        set(value) = prefs.edit().putString(KEY_CHAT_STYLE, value.id).apply()
+
+    var userDisplayName: String
+        get() = prefs.getString(KEY_USER_NAME, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_USER_NAME, value.trim()).apply()
+
+    var onboardingCompleted: Boolean
+        get() = prefs.getBoolean(KEY_ONBOARDING_DONE, false)
+        set(value) = prefs.edit().putBoolean(KEY_ONBOARDING_DONE, value).apply()
+
+    var notificationsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIFICATIONS_ENABLED, value).apply()
+
+    var lowDataMode: Boolean
+        get() = prefs.getBoolean(KEY_LOW_DATA_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_LOW_DATA_MODE, value).apply()
+
+    // Dashboard Customization
+    var dashboardShowBrief: Boolean
+        get() = prefs.getBoolean(KEY_DASH_BRIEF, true)
+        set(value) = prefs.edit().putBoolean(KEY_DASH_BRIEF, value).apply()
+
+    var dashboardShowTasks: Boolean
+        get() = prefs.getBoolean(KEY_DASH_TASKS, true)
+        set(value) = prefs.edit().putBoolean(KEY_DASH_TASKS, value).apply()
+
+    var dashboardShowNotes: Boolean
+        get() = prefs.getBoolean(KEY_DASH_NOTES, true)
+        set(value) = prefs.edit().putBoolean(KEY_DASH_NOTES, value).apply()
+
+    var dashboardShowRecent: Boolean
+        get() = prefs.getBoolean(KEY_DASH_RECENT, true)
+        set(value) = prefs.edit().putBoolean(KEY_DASH_RECENT, value).apply()
+
+    var dashboardQuickActionIds: String
+        get() = prefs.getString(KEY_DASH_QUICK_ACTIONS, DEFAULT_QUICK_ACTIONS).orEmpty()
+            .ifBlank { DEFAULT_QUICK_ACTIONS }
+        set(value) = prefs.edit().putString(KEY_DASH_QUICK_ACTIONS, value).apply()
 
     var language: AssistantLanguage
         get() = AssistantLanguage.fromId(prefs.getString(KEY_LANG, AssistantLanguage.AUTO.id))
@@ -109,6 +201,14 @@ class AppPrefs(context: Context) {
         get() = prefs.getFloat(KEY_TTS_RATE, 1.0f).coerceIn(0.6f, 1.8f)
         set(value) = prefs.edit().putFloat(KEY_TTS_RATE, value.coerceIn(0.6f, 1.8f)).apply()
 
+    var ttsPitch: Float
+        get() = prefs.getFloat(KEY_TTS_PITCH, 1.0f).coerceIn(0.6f, 1.5f)
+        set(value) = prefs.edit().putFloat(KEY_TTS_PITCH, value.coerceIn(0.6f, 1.5f)).apply()
+
+    var ttsVolume: Float
+        get() = prefs.getFloat(KEY_TTS_VOLUME, 1.0f).coerceIn(0.1f, 1.0f)
+        set(value) = prefs.edit().putFloat(KEY_TTS_VOLUME, value.coerceIn(0.1f, 1.0f)).apply()
+
     var ttsVoiceName: String
         get() = prefs.getString(KEY_TTS_VOICE, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_TTS_VOICE, value).apply()
@@ -138,7 +238,21 @@ class AppPrefs(context: Context) {
     }
 
     companion object {
+        const val DEFAULT_QUICK_ACTIONS = "new_chat,voice,life,tools,files,focus"
+
         private const val KEY_THEME = "theme_mode"
+        private const val KEY_ACCENT = "accent_color"
+        private const val KEY_FONT_SCALE = "font_scale"
+        private const val KEY_CHAT_STYLE = "chat_bubble_style"
+        private const val KEY_USER_NAME = "user_display_name"
+        private const val KEY_ONBOARDING_DONE = "onboarding_completed"
+        private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
+        private const val KEY_LOW_DATA_MODE = "low_data_mode"
+        private const val KEY_DASH_BRIEF = "dash_show_brief"
+        private const val KEY_DASH_TASKS = "dash_show_tasks"
+        private const val KEY_DASH_NOTES = "dash_show_notes"
+        private const val KEY_DASH_RECENT = "dash_show_recent"
+        private const val KEY_DASH_QUICK_ACTIONS = "dash_quick_actions"
         private const val KEY_LANG = "assistant_language"
         private const val KEY_TONE = "assistant_tone"
         private const val KEY_MEMORY_ENABLED = "memory_enabled"
@@ -152,6 +266,8 @@ class AppPrefs(context: Context) {
         private const val KEY_SEARCH_API_KEY = "search_api_key_enc"
         private const val KEY_SEARCH_CX = "search_cx"
         private const val KEY_TTS_RATE = "tts_rate"
+        private const val KEY_TTS_PITCH = "tts_pitch"
+        private const val KEY_TTS_VOLUME = "tts_volume"
         private const val KEY_TTS_VOICE = "tts_voice"
         private const val KEY_VOICE_ENABLED = "voice_enabled"
         private const val KEY_AUTO_SPEAK = "auto_speak_enabled"

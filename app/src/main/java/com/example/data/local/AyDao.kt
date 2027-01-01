@@ -11,16 +11,18 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface AyDao {
     // Conversations
-    @Query("SELECT * FROM conversations ORDER BY isPinned DESC, updatedAt DESC")
+    @Query("SELECT * FROM conversations WHERE isArchived = 0 ORDER BY isPinned DESC, updatedAt DESC")
     fun observeConversations(): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations WHERE isArchived = 1 ORDER BY updatedAt DESC")
+    fun observeArchivedConversations(): Flow<List<ConversationEntity>>
 
     @Query(
         """
         SELECT DISTINCT c.* FROM conversations c
         LEFT JOIN messages m ON c.id = m.conversationId
-        WHERE c.title LIKE '%' || :query || '%'
-           OR m.text LIKE '%' || :query || '%'
-        ORDER BY c.isPinned DESC, c.updatedAt DESC
+        WHERE (c.title LIKE '%' || :query || '%' OR m.text LIKE '%' || :query || '%')
+        ORDER BY c.isArchived ASC, c.isPinned DESC, c.updatedAt DESC
         """
     )
     fun searchConversations(query: String): Flow<List<ConversationEntity>>
@@ -28,8 +30,11 @@ interface AyDao {
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     suspend fun getConversationById(id: Long): ConversationEntity?
 
-    @Query("SELECT * FROM conversations WHERE id != :excludeId ORDER BY updatedAt DESC LIMIT :limit")
+    @Query("SELECT * FROM conversations WHERE id != :excludeId AND isArchived = 0 ORDER BY updatedAt DESC LIMIT :limit")
     suspend fun getRecentConversations(excludeId: Long, limit: Int = 5): List<ConversationEntity>
+
+    @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
+    suspend fun getAllConversations(): List<ConversationEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertConversation(conversation: ConversationEntity): Long
@@ -46,6 +51,9 @@ interface AyDao {
     @Query("UPDATE conversations SET isPinned = :pinned WHERE id = :id")
     suspend fun setConversationPinned(id: Long, pinned: Boolean)
 
+    @Query("UPDATE conversations SET isArchived = :archived, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setConversationArchived(id: Long, archived: Boolean, updatedAt: Long = System.currentTimeMillis())
+
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteConversationById(id: Long)
 
@@ -58,6 +66,9 @@ interface AyDao {
 
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp ASC, id ASC")
     suspend fun getMessagesList(conversationId: Long): List<MessageEntity>
+
+    @Query("SELECT * FROM messages ORDER BY timestamp ASC, id ASC")
+    suspend fun getAllMessages(): List<MessageEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: MessageEntity): Long
@@ -77,6 +88,9 @@ interface AyDao {
 
     @Query("SELECT * FROM memories WHERE isEnabled = 1 ORDER BY updatedAt DESC")
     suspend fun getEnabledMemories(): List<MemoryEntity>
+
+    @Query("SELECT * FROM memories ORDER BY updatedAt DESC")
+    suspend fun getAllMemories(): List<MemoryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMemory(memory: MemoryEntity): Long
@@ -138,6 +152,9 @@ interface AyDao {
     @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, CASE WHEN dueAtMillis IS NULL THEN 1 ELSE 0 END ASC, dueAtMillis ASC, updatedAt DESC")
     fun observeTasks(): Flow<List<TaskEntity>>
 
+    @Query("SELECT * FROM tasks ORDER BY updatedAt DESC")
+    suspend fun getAllTasks(): List<TaskEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: TaskEntity): Long
 
@@ -154,6 +171,9 @@ interface AyDao {
     @Query("SELECT * FROM notes ORDER BY isPinned DESC, updatedAt DESC")
     fun observeNotes(): Flow<List<NoteEntity>>
 
+    @Query("SELECT * FROM notes ORDER BY updatedAt DESC")
+    suspend fun getAllNotes(): List<NoteEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: NoteEntity): Long
 
@@ -165,4 +185,23 @@ interface AyDao {
 
     @Query("DELETE FROM notes")
     suspend fun deleteAllNotes()
+
+    // Study Planner Sessions
+    @Query("SELECT * FROM study_sessions ORDER BY isCompleted ASC, CASE WHEN dueAtMillis IS NULL THEN 1 ELSE 0 END ASC, dueAtMillis ASC, updatedAt DESC")
+    fun observeStudySessions(): Flow<List<StudySessionEntity>>
+
+    @Query("SELECT * FROM study_sessions ORDER BY updatedAt DESC")
+    suspend fun getAllStudySessions(): List<StudySessionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStudySession(session: StudySessionEntity): Long
+
+    @Update
+    suspend fun updateStudySession(session: StudySessionEntity)
+
+    @Delete
+    suspend fun deleteStudySession(session: StudySessionEntity)
+
+    @Query("DELETE FROM study_sessions")
+    suspend fun deleteAllStudySessions()
 }

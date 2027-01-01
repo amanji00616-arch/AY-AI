@@ -24,16 +24,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
@@ -73,8 +81,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.ConversationEntity
 import com.example.ui.AppDestination
-import com.example.ui.components.AyAiOrb
-import com.example.ui.components.OrbState
+import com.example.ui.components.AyBrandLogo
+import com.example.ui.components.GalaxyGradientButton
+import com.example.ui.theme.DarkPurpleBg
+import com.example.ui.theme.DeepSpace
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.GalaxyCyan
+import com.example.ui.theme.GalaxyLavender
+import com.example.ui.theme.GalaxyMint
+import com.example.ui.theme.GalaxyTeal
+import com.example.ui.theme.LocalGalaxyTokens
+import com.example.ui.theme.MidnightNavy
+import com.example.ui.theme.NeonPink
+import com.example.ui.theme.RoyalPurple
+import com.example.ui.theme.SkyBlue
+import com.example.ui.theme.SoftGold
 import kotlinx.coroutines.delay
 
 @Composable
@@ -99,9 +120,9 @@ fun AySplashOverlay(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF0A2458),
-                            Color(0xFF040A18),
-                            Color(0xFF02050D)
+                            DarkPurpleBg,
+                            DeepSpace,
+                            MidnightNavy
                         )
                     )
                 )
@@ -112,24 +133,25 @@ fun AySplashOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                AyAiOrb(
-                    size = 156.dp,
-                    state = OrbState.THINKING,
-                    showMonogram = true
+                AyBrandLogo(
+                    size = 148.dp,
+                    cornerRadius = 34.dp,
+                    showNeonBorder = true,
+                    showGlow = true
                 )
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(26.dp))
                 Text(
-                    text = "AY AI Assistant",
+                    text = "AY AI",
                     style = MaterialTheme.typography.displaySmall.copy(
-                        letterSpacing = 0.2.sp
+                        letterSpacing = 2.sp
                     ),
-                    color = Color(0xFFF0F6FF)
+                    color = Color(0xFFF5F7FF)
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Personal Intelligence • Voice • Vision • Code",
+                    text = "Personal Intelligence • Offline Tools • Voice • Code",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF7DD3FC)
+                    color = SkyBlue
                 )
             }
         }
@@ -139,6 +161,7 @@ fun AySplashOverlay(
 @Composable
 fun AySidebarDrawer(
     conversations: List<ConversationEntity>,
+    archivedConversations: List<ConversationEntity>,
     activeConversationId: Long?,
     currentDestination: AppDestination,
     searchQuery: String,
@@ -149,6 +172,8 @@ fun AySidebarDrawer(
     onSelectConversation: (Long) -> Unit,
     onRenameConversation: (Long, String) -> Unit,
     onTogglePin: (ConversationEntity) -> Unit,
+    onToggleArchive: (ConversationEntity) -> Unit,
+    onExportConversation: (Long) -> Unit,
     onDeleteConversation: (Long) -> Unit,
     onClearAllHistory: () -> Unit,
     onNavigate: (AppDestination) -> Unit,
@@ -157,6 +182,9 @@ fun AySidebarDrawer(
     var renamingTarget by remember { mutableStateOf<ConversationEntity?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var confirmClearHistory by remember { mutableStateOf(false) }
+    var showArchived by remember { mutableStateOf(false) }
+
+    val visibleList = if (showArchived) archivedConversations else conversations
 
     Surface(
         modifier = modifier
@@ -179,11 +207,11 @@ fun AySidebarDrawer(
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 6.dp)
             ) {
-                AyAiOrb(size = 40.dp, state = OrbState.IDLE, showMonogram = true)
+                AyBrandLogo(size = 40.dp, cornerRadius = 11.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "AY AI Assistant",
+                        text = "AY AI",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -201,20 +229,14 @@ fun AySidebarDrawer(
                 OnlineStatusPill(isOnline = isOnline)
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
-            // Primary New Chat button
-            Button(
+            // Primary New Chat button with Galaxy Gradient
+            GalaxyGradientButton(
                 onClick = onNewChat,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("new_chat_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                    .testTag("new_chat_button")
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
@@ -270,20 +292,30 @@ fun AySidebarDrawer(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "CONVERSATIONS",
+                    text = if (showArchived) "ARCHIVED (${archivedConversations.size})" else "CONVERSATIONS",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (conversations.isNotEmpty()) {
-                    TextButton(
-                        onClick = { confirmClearHistory = true },
-                        modifier = Modifier.testTag("clear_all_history_button")
-                    ) {
-                        Text(
-                            text = "Clear",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                Row {
+                    if (archivedConversations.isNotEmpty() || showArchived) {
+                        TextButton(onClick = { showArchived = !showArchived }) {
+                            Text(
+                                text = if (showArchived) "Active" else "Archived",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                    if (!showArchived && conversations.isNotEmpty()) {
+                        TextButton(
+                            onClick = { confirmClearHistory = true },
+                            modifier = Modifier.testTag("clear_all_history_button")
+                        ) {
+                            Text(
+                                text = "Clear",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
@@ -294,30 +326,34 @@ fun AySidebarDrawer(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (conversations.isEmpty()) {
+                if (visibleList.isEmpty()) {
                     item {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 28.dp, horizontal = 12.dp),
+                                .padding(vertical = 24.dp, horizontal = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Icon(
                                 Icons.Rounded.ChatBubbleOutline,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(26.dp)
                             )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
                             Text(
-                                text = if (searchQuery.isBlank()) "No conversations yet.\nStart a chat with AY!" else "No matching chats.",
+                                text = when {
+                                    showArchived -> "No archived conversations."
+                                    searchQuery.isBlank() -> "No conversations yet.\nStart a chat with AY!"
+                                    else -> "No matching chats."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 } else {
-                    items(conversations, key = { it.id }) { convo ->
+                    items(visibleList, key = { it.id }) { convo ->
                         ConversationRowItem(
                             conversation = convo,
                             isSelected = currentDestination == AppDestination.CHAT && convo.id == activeConversationId,
@@ -327,26 +363,62 @@ fun AySidebarDrawer(
                                 renamingTarget = convo
                             },
                             onTogglePin = { onTogglePin(convo) },
+                            onToggleArchive = { onToggleArchive(convo) },
+                            onExport = { onExportConversation(convo.id) },
                             onDelete = { onDeleteConversation(convo.id) }
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 6.dp))
 
-            // Module Navigation
+            // Module Navigation with category-coded Galaxy accents
+            DrawerNavItem(
+                icon = Icons.Outlined.Home,
+                label = "Home Dashboard",
+                selected = currentDestination == AppDestination.HOME,
+                accentColor = ElectricBlue,
+                testTag = "nav_home",
+                onClick = { onNavigate(AppDestination.HOME) }
+            )
+            DrawerNavItem(
+                icon = Icons.Outlined.Mic,
+                label = "AY Voice Orb",
+                selected = currentDestination == AppDestination.VOICE_ORB,
+                accentColor = NeonPink,
+                testTag = "nav_voice_orb",
+                onClick = { onNavigate(AppDestination.VOICE_ORB) }
+            )
+            DrawerNavItem(
+                icon = Icons.Outlined.School,
+                label = "Smart Hub & Study",
+                selected = currentDestination == AppDestination.SMART_HUB,
+                accentColor = SoftGold,
+                testTag = "nav_smart_hub",
+                onClick = { onNavigate(AppDestination.SMART_HUB) }
+            )
             DrawerNavItem(
                 icon = Icons.Outlined.TaskAlt,
-                label = "Life Manager & Offline",
+                label = "Life & Study Planner",
                 selected = currentDestination == AppDestination.LIFE_MANAGER,
+                accentColor = GalaxyTeal,
                 testTag = "nav_life_manager",
                 onClick = { onNavigate(AppDestination.LIFE_MANAGER) }
+            )
+            DrawerNavItem(
+                icon = Icons.Outlined.Build,
+                label = "Smart Tools & Focus",
+                selected = currentDestination == AppDestination.TOOLS_CENTER,
+                accentColor = RoyalPurple,
+                testTag = "nav_tools_center",
+                onClick = { onNavigate(AppDestination.TOOLS_CENTER) }
             )
             DrawerNavItem(
                 icon = Icons.Outlined.AutoAwesome,
                 label = "Image Studio",
                 selected = currentDestination == AppDestination.IMAGE_STUDIO,
+                accentColor = NeonPink,
                 testTag = "nav_image_studio",
                 onClick = { onNavigate(AppDestination.IMAGE_STUDIO) }
             )
@@ -354,6 +426,7 @@ fun AySidebarDrawer(
                 icon = Icons.Outlined.Memory,
                 label = "Memory Vault",
                 selected = currentDestination == AppDestination.MEMORY,
+                accentColor = GalaxyLavender,
                 testTag = "nav_memory",
                 onClick = { onNavigate(AppDestination.MEMORY) }
             )
@@ -361,6 +434,7 @@ fun AySidebarDrawer(
                 icon = Icons.Outlined.Key,
                 label = "API Management",
                 selected = currentDestination == AppDestination.API_PROVIDERS,
+                accentColor = SkyBlue,
                 testTag = "nav_api_providers",
                 onClick = { onNavigate(AppDestination.API_PROVIDERS) }
             )
@@ -368,22 +442,25 @@ fun AySidebarDrawer(
                 icon = Icons.Outlined.Security,
                 label = "Privacy Center",
                 selected = currentDestination == AppDestination.PRIVACY_CENTER,
+                accentColor = GalaxyMint,
                 testTag = "nav_privacy_center",
                 onClick = { onNavigate(AppDestination.PRIVACY_CENTER) }
             )
             DrawerNavItem(
                 icon = Icons.Outlined.Settings,
-                label = "Settings & Voice",
+                label = "Settings & Themes",
                 selected = currentDestination == AppDestination.SETTINGS,
+                accentColor = GalaxyCyan,
                 testTag = "nav_settings",
                 onClick = { onNavigate(AppDestination.SETTINGS) }
             )
             DrawerNavItem(
-                icon = Icons.Outlined.RocketLaunch,
-                label = "Free & Roadmap",
-                selected = currentDestination == AppDestination.PLANS,
-                testTag = "nav_plans",
-                onClick = { onNavigate(AppDestination.PLANS) }
+                icon = Icons.Outlined.Info,
+                label = "Profile, Help & About",
+                selected = currentDestination == AppDestination.ABOUT,
+                accentColor = SoftGold,
+                testTag = "nav_about",
+                onClick = { onNavigate(AppDestination.ABOUT) }
             )
         }
     }
@@ -452,6 +529,8 @@ private fun ConversationRowItem(
     onSelect: () -> Unit,
     onRename: () -> Unit,
     onTogglePin: () -> Unit,
+    onToggleArchive: () -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -516,6 +595,27 @@ private fun ConversationRowItem(
                     }
                 )
                 DropdownMenuItem(
+                    text = { Text(if (conversation.isArchived) "Unarchive" else "Archive") },
+                    leadingIcon = {
+                        Icon(
+                            if (conversation.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onToggleArchive()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Export / Share") },
+                    leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                    onClick = {
+                        menuExpanded = false
+                        onExport()
+                    }
+                )
+                DropdownMenuItem(
                     text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
                     leadingIcon = {
                         Icon(
@@ -539,16 +639,45 @@ private fun DrawerNavItem(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    accentColor: Color = LocalGalaxyTokens.current.primary,
     testTag: String,
     onClick: () -> Unit
 ) {
+    val tokens = LocalGalaxyTokens.current
+    val shape = RoundedCornerShape(12.dp)
+    val effectiveAccent = if (tokens.isLight && accentColor == SoftGold) Color(0xFFB37B00) else accentColor
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(
-                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else Color.Transparent
+                if (selected) {
+                    Brush.linearGradient(
+                        listOf(
+                            effectiveAccent.copy(alpha = if (tokens.isLight) 0.16f else 0.24f),
+                            tokens.secondary.copy(alpha = if (tokens.isLight) 0.08f else 0.14f)
+                        )
+                    )
+                } else {
+                    Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                }
+            )
+            .then(
+                if (selected) {
+                    Modifier.border(
+                        1.dp,
+                        Brush.linearGradient(
+                            listOf(
+                                effectiveAccent.copy(alpha = 0.65f),
+                                tokens.secondary.copy(alpha = 0.35f)
+                            )
+                        ),
+                        shape
+                    )
+                } else {
+                    Modifier
+                }
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp)
@@ -558,7 +687,7 @@ private fun DrawerNavItem(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (selected) effectiveAccent else effectiveAccent.copy(alpha = if (tokens.isLight) 0.78f else 0.72f),
             modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.width(12.dp))
@@ -567,7 +696,7 @@ private fun DrawerNavItem(
             style = MaterialTheme.typography.titleSmall.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
         )
     }
 }

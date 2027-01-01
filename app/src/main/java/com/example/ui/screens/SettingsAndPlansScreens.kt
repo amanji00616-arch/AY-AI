@@ -2,7 +2,11 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,8 +41,8 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,21 +60,45 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.AppAccentColor
+import com.example.core.AppFontScale
 import com.example.core.AppThemeMode
 import com.example.core.AssistantLanguage
 import com.example.core.AssistantTone
+import com.example.core.ChatBubbleStyle
 import com.example.core.PersonalityStyle
 import com.example.core.ResponseLength
 import com.example.core.WebSearchProvider
 import com.example.data.voice.VoiceGender
 import com.example.data.voice.VoiceUiState
 import com.example.ui.SettingsSnapshot
+import com.example.ui.components.AyBrandGradientBackground
+import com.example.ui.components.AyBrandLogo
+import com.example.ui.components.GlassCard
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.GalaxyCyan
+import com.example.ui.theme.GalaxyLavender
+import com.example.ui.theme.GalaxyMagenta
+import com.example.ui.theme.GalaxyTeal
+import com.example.ui.theme.LocalGalaxyTokens
+import com.example.ui.theme.NeonPink
+import com.example.ui.theme.RoyalPurple
+import com.example.ui.theme.SkyBlue
+import com.example.ui.theme.SoftGold
 import com.example.ui.theme.SuccessMint
 import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.accentSwatchColor
+import com.example.ui.theme.galaxyTokensFor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,6 +109,11 @@ fun SettingsScreen(
     onOpenMenu: () -> Unit,
     onBack: () -> Unit,
     onUpdateTheme: (AppThemeMode) -> Unit,
+    onUpdateAccentColor: (AppAccentColor) -> Unit,
+    onUpdateFontScale: (AppFontScale) -> Unit,
+    onUpdateChatStyle: (ChatBubbleStyle) -> Unit,
+    onToggleNotifications: (Boolean) -> Unit,
+    onToggleLowDataMode: (Boolean) -> Unit,
     onUpdateLanguage: (AssistantLanguage) -> Unit,
     onUpdateTone: (AssistantTone) -> Unit,
     onUpdatePersonalityStyle: (PersonalityStyle) -> Unit,
@@ -90,13 +123,17 @@ fun SettingsScreen(
     onToggleMemory: (Boolean) -> Unit,
     onOpenApiProviders: () -> Unit,
     onOpenPrivacyCenter: () -> Unit,
+    onOpenAbout: () -> Unit,
     onToggleVoiceEnabled: (Boolean) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
     onUpdateVoiceGender: (VoiceGender) -> Unit,
     onTestVoice: () -> Unit,
     onStopSpeaking: () -> Unit,
+    onRefreshVoices: () -> Unit,
     onOpenDeviceTtsSettings: () -> Unit,
     onUpdateTtsRate: (Float) -> Unit,
+    onUpdateTtsPitch: (Float) -> Unit,
+    onUpdateTtsVolume: (Float) -> Unit,
     onUpdateTtsVoice: (String) -> Unit,
     onSaveWebSearch: (WebSearchProvider, String?, String) -> Unit,
     onClearAllData: () -> Unit
@@ -110,12 +147,13 @@ fun SettingsScreen(
     var voiceDropdownExpanded by remember { mutableStateOf(false) }
     var confirmWipe by remember { mutableStateOf(false) }
 
+    AyBrandGradientBackground(modifier = Modifier.fillMaxSize()) {
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 navigationIcon = {
                     if (showMenuButton) {
                         IconButton(onClick = onOpenMenu) {
@@ -123,7 +161,7 @@ fun SettingsScreen(
                         }
                     }
                 },
-                title = { Text("Settings & Privacy") }
+                title = { Text("Settings & Themes") }
             )
         }
     ) { innerPadding ->
@@ -135,24 +173,97 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Theme Selector
+            // Brand Header & Galaxy Theme Presets with Live Previews
             item {
-                SettingsCard(title = "Appearance Theme") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AppThemeMode.entries) { mode ->
-                            FilterChip(
+                SettingsCard(title = "Galaxy Themes & Appearance", accentColor = RoyalPurple) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    ) {
+                        AyBrandLogo(size = 44.dp, cornerRadius = 12.dp, showGlow = true)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("AY Multicolor Galaxy UI", style = MaterialTheme.typography.titleSmall)
+                            Text("Live theme presets, accent glow, font size & bubble style", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = onOpenAbout) { Text("About") }
+                    }
+                    Text("Theme Presets (Live Preview)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(AppThemeMode.entries, key = { it.id }) { mode ->
+                            ThemePresetPreviewCard(
+                                mode = mode,
                                 selected = settings.themeMode == mode,
-                                onClick = { onUpdateTheme(mode) },
-                                label = { Text(mode.label) }
+                                onClick = { onUpdateTheme(mode) }
                             )
                         }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text("Primary Accent Override", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(AppAccentColor.entries, key = { it.id }) { accent ->
+                            val dotColor = accentSwatchColor(accent)
+                            FilterChip(
+                                selected = settings.accentColor == accent,
+                                onClick = { onUpdateAccentColor(accent) },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                            .border(
+                                                width = if (settings.accentColor == accent) 1.5.dp else 0.5.dp,
+                                                color = Color.White.copy(alpha = 0.7f),
+                                                shape = CircleShape
+                                            )
+                                    )
+                                },
+                                label = { Text(accent.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("Font Size", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(AppFontScale.entries) { scale ->
+                            FilterChip(
+                                selected = settings.fontScale == scale,
+                                onClick = { onUpdateFontScale(scale) },
+                                label = { Text(scale.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("Chat Bubble Style", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ChatBubbleStyle.entries) { style ->
+                            FilterChip(
+                                selected = settings.chatBubbleStyle == style,
+                                onClick = { onUpdateChatStyle(style) },
+                                label = { Text(style.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Reminder Notifications", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = settings.notificationsEnabled, onCheckedChange = onToggleNotifications)
                     }
                 }
             }
 
             // AI Personality & Expressiveness
             item {
-                SettingsCard(title = "AI Personality & Expressiveness") {
+                SettingsCard(title = "AI Personality & Expressiveness", accentColor = NeonPink) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -221,7 +332,7 @@ fun SettingsScreen(
 
             // Language & Tone
             item {
-                SettingsCard(title = "Language & Response Style") {
+                SettingsCard(title = "Language & Response Style", accentColor = SkyBlue) {
                     Text("Assistant Language", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -250,7 +361,7 @@ fun SettingsScreen(
 
             // Memory & API Quick Controls
             item {
-                SettingsCard(title = "Memory & API Settings") {
+                SettingsCard(title = "Memory & API Settings", accentColor = GalaxyLavender) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -284,7 +395,7 @@ fun SettingsScreen(
 
             // Multilingual Female / Male Voice Output Settings
             item {
-                SettingsCard(title = "Multilingual Voice System (Hindi • English • Hinglish)") {
+                SettingsCard(title = "Multilingual Voice System (Hindi • English • Hinglish)", accentColor = GalaxyCyan) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -345,8 +456,17 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Hindi Voice: ${voiceState.activeHindiVoiceSummary}", style = MaterialTheme.typography.labelSmall)
-                            Text("English Voice: ${voiceState.activeEnglishVoiceSummary}", style = MaterialTheme.typography.labelSmall)
+                            Text("VOICE DIAGNOSTICS CENTER", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text("Engine: ${voiceState.ttsEngineName.ifBlank { "System Default" }} (${voiceState.ttsInitStatusLabel})", style = MaterialTheme.typography.labelSmall)
+                            Text("Hindi (hi-IN): ${voiceState.activeHindiVoiceSummary}", style = MaterialTheme.typography.labelSmall)
+                            Text("Hindi Gender Status: ${voiceState.hindiGenderVerification}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("English (en-IN): ${voiceState.activeEnglishVoiceSummary}", style = MaterialTheme.typography.labelSmall)
+                            Text("English Gender Status: ${voiceState.englishGenderVerification}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "Installed: ${voiceState.hindiInstalledCount} Hindi • ${voiceState.englishInstalledCount} English (${voiceState.offlineVoiceCount} offline)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (voiceState.offlineVoiceCount > 0) SuccessMint else WarningAmber
+                            )
                             if (voiceState.voiceFallbackNotice.isNotBlank()) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
@@ -372,6 +492,12 @@ fun SettingsScreen(
                         ) {
                             Text("Stop")
                         }
+                        OutlinedButton(
+                            onClick = onRefreshVoices,
+                            modifier = Modifier.weight(0.75f)
+                        ) {
+                            Text("Refresh")
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
@@ -396,6 +522,38 @@ fun SettingsScreen(
                         value = settings.ttsSpeechRate,
                         onValueChange = onUpdateTtsRate,
                         valueRange = 0.6f..1.8f
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Voice Pitch", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            String.format("%.2fx", settings.ttsPitch),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.ttsPitch,
+                        onValueChange = onUpdateTtsPitch,
+                        valueRange = 0.6f..1.5f
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Voice Volume", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "${(settings.ttsVolume * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.ttsVolume,
+                        onValueChange = onUpdateTtsVolume,
+                        valueRange = 0.1f..1.0f
                     )
                     if (voiceState.availableVoices.isNotEmpty()) {
                         val selectedLabel = voiceState.availableVoices
@@ -449,7 +607,7 @@ fun SettingsScreen(
 
             // Web Search API Settings
             item {
-                SettingsCard(title = "Web Search API") {
+                SettingsCard(title = "Web Search API", accentColor = ElectricBlue) {
                     Text(
                         "Connect your own search API key so AY can fetch live web results with clickable sources. Never pretends to search when disabled.",
                         style = MaterialTheme.typography.bodySmall,
@@ -518,12 +676,32 @@ fun SettingsScreen(
 
             // Privacy & Data Wipe
             item {
-                SettingsCard(title = "Privacy & Local Data") {
+                SettingsCard(title = "Privacy & Local Data", accentColor = GalaxyTeal) {
                     Text(
                         "All conversation history, memories, attachments, and encrypted API keys are stored strictly on this device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Low-Data Mode", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Sends shorter chat context (last 6 messages) and pauses live web search to save mobile data.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.lowDataMode,
+                            onCheckedChange = onToggleLowDataMode,
+                            modifier = Modifier.testTag("low_data_mode_switch")
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     OutlinedButton(
                         onClick = { confirmWipe = true },
@@ -538,6 +716,7 @@ fun SettingsScreen(
                 }
             }
         }
+    }
     }
 
     if (confirmWipe) {
@@ -685,20 +864,155 @@ fun FreeAndRoadmapScreen(
 }
 
 @Composable
+private fun ThemePresetPreviewCard(
+    mode: AppThemeMode,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val preview = galaxyTokensFor(mode)
+    val shape = RoundedCornerShape(16.dp)
+    val titleColor = if (preview.isLight) Color(0xFF0E1430) else Color(0xFFF4F7FF)
+    val subColor = if (preview.isLight) Color(0xFF4A567E) else Color(0xFFA9B8DD)
+
+    Box(
+        modifier = Modifier
+            .width(156.dp)
+            .then(
+                if (selected) {
+                    Modifier.shadow(
+                        elevation = 10.dp,
+                        shape = shape,
+                        ambientColor = preview.glowPrimary.copy(alpha = 0.5f),
+                        spotColor = preview.glowSecondary.copy(alpha = 0.5f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(preview.canvasTop, preview.canvasMid, preview.canvasBottom)
+                )
+            )
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                brush = if (selected) {
+                    Brush.linearGradient(preview.heroGradient)
+                } else {
+                    Brush.linearGradient(listOf(preview.outline.copy(alpha = 0.6f), preview.outlineSoft.copy(alpha = 0.4f)))
+                },
+                shape = shape
+            )
+            .clickable(onClick = onClick)
+            .padding(10.dp)
+            .testTag("theme_preset_${mode.id}")
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            // Mini UI preview bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(48.dp)
+                        .height(8.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(preview.heroGradient))
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Selected theme",
+                        tint = preview.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(preview.secondary.copy(alpha = 0.7f))
+                    )
+                }
+            }
+            // Mini chat bubble preview
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.78f)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(preview.surfaceHigh)
+                    .border(0.6.dp, preview.outline.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .fillMaxWidth(0.56f)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Brush.linearGradient(preview.heroGradient.take(2)))
+            )
+            // Swatch strip
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                preview.previewSwatches.forEach { swatch ->
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(swatch)
+                            .border(0.5.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                    )
+                }
+            }
+            Text(
+                text = mode.label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = mode.subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = subColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun SettingsCard(
     title: String,
+    accentColor: Color = LocalGalaxyTokens.current.primary,
     content: @Composable () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    GlassCard(
+        cornerRadius = 18.dp,
+        accentColorOverride = accentColor.copy(alpha = 0.75f),
+        contentPadding = 16.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(18.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(accentColor, LocalGalaxyTokens.current.secondary)
+                        )
+                    )
+            )
+            Spacer(Modifier.width(10.dp))
             Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-            Spacer(Modifier.height(10.dp))
-            content()
         }
+        Spacer(Modifier.height(12.dp))
+        content()
     }
 }

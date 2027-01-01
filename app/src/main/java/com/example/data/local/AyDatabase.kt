@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ApiProviderEntity::class,
         GeneratedImageEntity::class,
         TaskEntity::class,
-        NoteEntity::class
+        NoteEntity::class,
+        StudySessionEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AyDatabase : RoomDatabase() {
@@ -57,6 +58,28 @@ abstract class AyDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `conversations` ADD COLUMN `isArchived` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `study_sessions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `subject` TEXT NOT NULL,
+                        `topic` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `durationMinutes` INTEGER NOT NULL,
+                        `dueAtMillis` INTEGER,
+                        `isCompleted` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: AyDatabase? = null
 
@@ -67,7 +90,7 @@ abstract class AyDatabase : RoomDatabase() {
                     AyDatabase::class.java,
                     "ay_ai_assistant.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

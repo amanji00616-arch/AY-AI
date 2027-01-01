@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ay_orb_icon_1798695531066"
+        android:drawable="@drawable/img_ay_brand_logo_1798781713549"
         android:gravity="center" />
 </layer-list>

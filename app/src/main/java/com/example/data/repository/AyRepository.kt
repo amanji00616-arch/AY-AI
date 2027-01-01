@@ -29,11 +29,25 @@ import com.example.data.local.MemoryEntity
 import com.example.data.local.MessageEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.ProviderType
+import com.example.data.local.StudySessionEntity
 import com.example.data.local.TaskEntity
 import com.example.data.local.WebSource
 import com.example.data.search.WebSearchService
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class BackupRestoreResult(
+    val conversations: Int = 0,
+    val messages: Int = 0,
+    val memories: Int = 0,
+    val tasks: Int = 0,
+    val notes: Int = 0,
+    val studySessions: Int = 0
+) {
+    val totalItems: Int get() = conversations + messages + memories + tasks + notes + studySessions
+}
 
 class AyRepository(
     private val context: Context,
@@ -98,6 +112,9 @@ class AyRepository(
     fun observeConversations(query: String): Flow<List<ConversationEntity>> =
         if (query.isBlank()) dao.observeConversations() else dao.searchConversations(query.trim())
 
+    fun observeArchivedConversations(): Flow<List<ConversationEntity>> =
+        dao.observeArchivedConversations()
+
     suspend fun createConversation(title: String = "New Chat"): Long =
         dao.insertConversation(ConversationEntity(title = title))
 
@@ -107,11 +124,31 @@ class AyRepository(
     suspend fun togglePinConversation(conversation: ConversationEntity) =
         dao.setConversationPinned(conversation.id, !conversation.isPinned)
 
+    suspend fun toggleArchiveConversation(conversation: ConversationEntity) =
+        dao.setConversationArchived(conversation.id, !conversation.isArchived)
+
     suspend fun deleteConversation(id: Long) = dao.deleteConversationById(id)
 
     suspend fun clearAllConversations() = dao.deleteAllConversations()
 
     suspend fun clearConversationMessages(id: Long) = dao.clearConversationMessages(id)
+
+    suspend fun exportConversationAsText(conversationId: Long): String {
+        val convo = dao.getConversationById(conversationId) ?: return ""
+        val messages = dao.getMessagesList(conversationId)
+        val sb = StringBuilder()
+        sb.appendLine("AY AI Assistant — Conversation Export")
+        sb.appendLine("Title: ${convo.title}")
+        sb.appendLine("=".repeat(42))
+        sb.appendLine()
+        messages.forEach { msg ->
+            val who = if (msg.role == "user") "You" else "AY AI"
+            sb.appendLine("[$who]")
+            sb.appendLine(msg.text)
+            sb.appendLine()
+        }
+        return sb.toString().trim()
+    }
 
     // Messages
     fun observeMessages(conversationId: Long): Flow<List<MessageEntity>> =
@@ -179,6 +216,14 @@ class AyRepository(
         dao.insertNote(note.copy(updatedAt = System.currentTimeMillis()))
 
     suspend fun deleteNote(note: NoteEntity) = dao.deleteNote(note)
+
+    // Study Planner Sessions
+    fun observeStudySessions(): Flow<List<StudySessionEntity>> = dao.observeStudySessions()
+
+    suspend fun saveStudySession(session: StudySessionEntity): Long =
+        dao.insertStudySession(session.copy(updatedAt = System.currentTimeMillis()))
+
+    suspend fun deleteStudySession(session: StudySessionEntity) = dao.deleteStudySession(session)
 
     // API Providers
     fun observeProviders(): Flow<List<ApiProviderEntity>> = dao.observeProviders()
@@ -294,10 +339,11 @@ class AyRepository(
             mode = mode,
             excludeConversationId = conversationId
         )
+        val trimmedHistory = if (prefs.lowDataMode) history.takeLast(6) else history
         val request = ChatCompletionRequest(
             provider = provider,
             systemPrompt = systemPrompt,
-            history = history,
+            history = trimmedHistory,
             userPrompt = userPrompt,
             attachment = attachment,
             webContextBlock = webContextBlock
@@ -427,6 +473,257 @@ class AyRepository(
         }
     }
 
+    // Backup & Restore (JSON — explicitly omits API keys, passwords, and encrypted secrets)
+    suspend fun exportBackupJson(): String {
+        val conversations = dao.getAllConversations()
+        val messages = dao.getAllMessages()
+        val memories = dao.getAllMemories()
+        val tasks = dao.getAllTasks()
+        val notes = dao.getAllNotes()
+        val studySessions = dao.getAllStudySessions()
+
+        val root = JSONObject().apply {
+            put("app", "AY AI Assistant")
+            put("backupVersion", 1)
+            put("exportedAt", System.currentTimeMillis())
+            put("includesSecrets", false)
+
+            put("conversations", JSONArray().apply {
+                conversations.forEach { c ->
+                    put(JSONObject().apply {
+                        put("id", c.id)
+                        put("title", c.title)
+                        put("createdAt", c.createdAt)
+                        put("updatedAt", c.updatedAt)
+                        put("isPinned", c.isPinned)
+                        put("isArchived", c.isArchived)
+                    })
+                }
+            })
+
+            put("messages", JSONArray().apply {
+                messages.forEach { m ->
+                    put(JSONObject().apply {
+                        put("conversationId", m.conversationId)
+                        put("role", m.role)
+                        put("text", m.text)
+                        put("timestamp", m.timestamp)
+                        put("attachmentType", m.attachmentType)
+                        put("attachmentName", m.attachmentName)
+                        put("webSourcesJson", m.webSourcesJson)
+                        put("modelUsed", m.modelUsed)
+                        put("isError", m.isError)
+                        put("usedWebSearch", m.usedWebSearch)
+                    })
+                }
+            })
+
+            put("memories", JSONArray().apply {
+                memories.forEach { mem ->
+                    put(JSONObject().apply {
+                        put("content", mem.content)
+                        put("category", mem.category)
+                        put("isEnabled", mem.isEnabled)
+                        put("createdAt", mem.createdAt)
+                        put("updatedAt", mem.updatedAt)
+                    })
+                }
+            })
+
+            put("tasks", JSONArray().apply {
+                tasks.forEach { t ->
+                    put(JSONObject().apply {
+                        put("title", t.title)
+                        put("description", t.description)
+                        put("category", t.category)
+                        put("priority", t.priority)
+                        if (t.dueAtMillis != null) put("dueAtMillis", t.dueAtMillis)
+                        put("isCompleted", t.isCompleted)
+                        put("reminderEnabled", false)
+                        put("createdAt", t.createdAt)
+                        put("updatedAt", t.updatedAt)
+                    })
+                }
+            })
+
+            put("notes", JSONArray().apply {
+                notes.forEach { n ->
+                    put(JSONObject().apply {
+                        put("title", n.title)
+                        put("content", n.content)
+                        put("category", n.category)
+                        put("isPinned", n.isPinned)
+                        put("updatedAt", n.updatedAt)
+                    })
+                }
+            })
+
+            put("studySessions", JSONArray().apply {
+                studySessions.forEach { s ->
+                    put(JSONObject().apply {
+                        put("subject", s.subject)
+                        put("topic", s.topic)
+                        put("kind", s.kind)
+                        put("durationMinutes", s.durationMinutes)
+                        if (s.dueAtMillis != null) put("dueAtMillis", s.dueAtMillis)
+                        put("isCompleted", s.isCompleted)
+                        put("updatedAt", s.updatedAt)
+                    })
+                }
+            })
+        }
+        return root.toString(2)
+    }
+
+    suspend fun importBackupJson(rawJson: String): Result<BackupRestoreResult> = runCatching {
+        val trimmed = rawJson.trim()
+        require(trimmed.startsWith("{")) { "Selected file is not a valid AY backup JSON." }
+        val root = JSONObject(trimmed)
+        require(root.optString("app") == "AY AI Assistant" || root.has("conversations") || root.has("notes") || root.has("tasks")) {
+            "Unrecognized backup file format."
+        }
+
+        val idMap = mutableMapOf<Long, Long>()
+        var convoCount = 0
+        var msgCount = 0
+        var memCount = 0
+        var taskCount = 0
+        var noteCount = 0
+        var studyCount = 0
+
+        root.optJSONArray("conversations")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val oldId = o.optLong("id", -1L)
+                val title = o.optString("title", "Restored Chat").ifBlank { "Restored Chat" }
+                val newId = dao.insertConversation(
+                    ConversationEntity(
+                        title = title,
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+                        isPinned = o.optBoolean("isPinned", false),
+                        isArchived = o.optBoolean("isArchived", false)
+                    )
+                )
+                if (oldId >= 0L) idMap[oldId] = newId
+                convoCount++
+            }
+        }
+
+        root.optJSONArray("messages")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val oldConvId = o.optLong("conversationId", -1L)
+                val newConvId = idMap[oldConvId] ?: continue
+                val text = o.optString("text", "")
+                if (text.isBlank()) continue
+                dao.insertMessage(
+                    MessageEntity(
+                        conversationId = newConvId,
+                        role = o.optString("role", "assistant"),
+                        text = text,
+                        timestamp = o.optLong("timestamp", System.currentTimeMillis()),
+                        attachmentType = o.optString("attachmentType", "none"),
+                        attachmentName = o.optString("attachmentName", ""),
+                        webSourcesJson = o.optString("webSourcesJson", ""),
+                        modelUsed = o.optString("modelUsed", ""),
+                        isError = o.optBoolean("isError", false),
+                        usedWebSearch = o.optBoolean("usedWebSearch", false)
+                    )
+                )
+                msgCount++
+            }
+        }
+
+        root.optJSONArray("memories")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val content = o.optString("content", "").trim()
+                if (content.isBlank()) continue
+                dao.insertMemory(
+                    MemoryEntity(
+                        content = content,
+                        category = o.optString("category", MemoryCategory.PREFERENCE.raw),
+                        isEnabled = o.optBoolean("isEnabled", true),
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                    )
+                )
+                memCount++
+            }
+        }
+
+        root.optJSONArray("tasks")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val title = o.optString("title", "").trim()
+                if (title.isBlank()) continue
+                dao.insertTask(
+                    TaskEntity(
+                        title = title,
+                        description = o.optString("description", ""),
+                        category = o.optString("category", "daily"),
+                        priority = o.optString("priority", "medium"),
+                        dueAtMillis = if (o.has("dueAtMillis") && !o.isNull("dueAtMillis")) o.optLong("dueAtMillis") else null,
+                        isCompleted = o.optBoolean("isCompleted", false),
+                        reminderEnabled = false,
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                    )
+                )
+                taskCount++
+            }
+        }
+
+        root.optJSONArray("notes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val title = o.optString("title", "Restored Note").trim()
+                val content = o.optString("content", "")
+                if (title.isBlank() && content.isBlank()) continue
+                dao.insertNote(
+                    NoteEntity(
+                        title = title.ifBlank { "Restored Note" },
+                        content = content,
+                        category = o.optString("category", "General"),
+                        isPinned = o.optBoolean("isPinned", false),
+                        updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                    )
+                )
+                noteCount++
+            }
+        }
+
+        root.optJSONArray("studySessions")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val topic = o.optString("topic", "").trim()
+                if (topic.isBlank()) continue
+                dao.insertStudySession(
+                    StudySessionEntity(
+                        subject = o.optString("subject", "General").ifBlank { "General" },
+                        topic = topic,
+                        kind = o.optString("kind", "study"),
+                        durationMinutes = o.optInt("durationMinutes", 30).coerceIn(5, 360),
+                        dueAtMillis = if (o.has("dueAtMillis") && !o.isNull("dueAtMillis")) o.optLong("dueAtMillis") else null,
+                        isCompleted = o.optBoolean("isCompleted", false),
+                        updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                    )
+                )
+                studyCount++
+            }
+        }
+
+        BackupRestoreResult(
+            conversations = convoCount,
+            messages = msgCount,
+            memories = memCount,
+            tasks = taskCount,
+            notes = noteCount,
+            studySessions = studyCount
+        )
+    }
+
     // Full Privacy Wipe
     suspend fun eraseAllLocalData() {
         dao.deleteAllConversations()
@@ -434,6 +731,7 @@ class AyRepository(
         dao.deleteAllGeneratedImages()
         dao.deleteAllTasks()
         dao.deleteAllNotes()
+        dao.deleteAllStudySessions()
         dao.deleteAllCustomProviders()
         FileAttachmentHelper.clearLocalMediaCache(context)
         prefs.clearAllSecretsAndSettings()

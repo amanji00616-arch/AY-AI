@@ -86,10 +86,21 @@ import com.example.core.OfflineCalculator
 import com.example.core.ReminderScheduler
 import com.example.data.files.FileAttachmentHelper
 import com.example.data.local.NoteEntity
+import com.example.data.local.StudyKind
+import com.example.data.local.StudySessionEntity
 import com.example.data.local.TaskCategory
 import com.example.data.local.TaskEntity
 import com.example.data.local.TaskPriority
+import androidx.compose.ui.graphics.Color
+import com.example.ui.components.AyBrandGradientBackground
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.GalaxyCyan
+import com.example.ui.theme.GalaxyLavender
+import com.example.ui.theme.GalaxyTeal
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalGalaxyTokens
+import com.example.ui.theme.RoyalPurple
+import com.example.ui.theme.SoftGold
 import com.example.ui.theme.SuccessMint
 import com.example.ui.theme.WarningAmber
 import java.io.File
@@ -103,6 +114,7 @@ import java.util.Locale
 fun LifeManagerScreen(
     tasks: List<TaskEntity>,
     notes: List<NoteEntity>,
+    studySessions: List<StudySessionEntity>,
     savedFiles: List<FileAttachmentHelper.SavedLocalFile>,
     isOnline: Boolean,
     showMenuButton: Boolean,
@@ -112,6 +124,8 @@ fun LifeManagerScreen(
     onDeleteTask: (TaskEntity) -> Unit,
     onSaveNote: (NoteEntity) -> Unit,
     onDeleteNote: (NoteEntity) -> Unit,
+    onSaveStudySession: (StudySessionEntity) -> Unit,
+    onDeleteStudySession: (StudySessionEntity) -> Unit,
     onDeleteFile: (FileAttachmentHelper.SavedLocalFile) -> Unit,
     onRefreshFiles: () -> Unit,
     onToast: (String) -> Unit
@@ -124,6 +138,8 @@ fun LifeManagerScreen(
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
     var showNoteDialog by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
+    var showStudyDialog by remember { mutableStateOf(false) }
+    var editingStudy by remember { mutableStateOf<StudySessionEntity?>(null) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -133,12 +149,27 @@ fun LifeManagerScreen(
         }
     }
 
+    val tokens = LocalGalaxyTokens.current
+    val tabAccent = when (selectedTab) {
+        0 -> GalaxyTeal
+        1 -> if (tokens.isLight) RoyalPurple else GalaxyLavender
+        2 -> if (tokens.isLight) Color(0xFFB37B00) else SoftGold
+        3 -> if (tokens.isLight) ElectricBlue else GalaxyCyan
+        else -> ElectricBlue
+    }
+    val fabContentColor = if (selectedTab == 0 || selectedTab == 2 || (selectedTab == 3 && !tokens.isLight)) {
+        Color(0xFF080D20)
+    } else {
+        Color.White
+    }
+
+    AyBrandGradientBackground(modifier = Modifier.fillMaxSize()) {
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 navigationIcon = {
                     if (showMenuButton) {
                         IconButton(onClick = onOpenMenu) {
@@ -153,24 +184,28 @@ fun LifeManagerScreen(
             )
         },
         floatingActionButton = {
-            if (selectedTab == 0 || selectedTab == 1) {
+            if (selectedTab in 0..2) {
                 FloatingActionButton(
                     onClick = {
-                        if (selectedTab == 0) {
-                            editingTask = null
-                            showTaskDialog = true
-                        } else {
-                            editingNote = null
-                            showNoteDialog = true
+                        when (selectedTab) {
+                            0 -> { editingTask = null; showTaskDialog = true }
+                            1 -> { editingNote = null; showNoteDialog = true }
+                            2 -> { editingStudy = null; showStudyDialog = true }
                         }
                     },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    containerColor = tabAccent,
+                    contentColor = fabContentColor,
                     modifier = Modifier
                         .navigationBarsPadding()
-                        .testTag(if (selectedTab == 0) "add_task_fab" else "add_note_fab")
+                        .testTag(
+                            when (selectedTab) {
+                                0 -> "add_task_fab"
+                                1 -> "add_note_fab"
+                                else -> "add_study_fab"
+                            }
+                        )
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = if (selectedTab == 0) "Add task" else "Add note")
+                    Icon(Icons.Rounded.Add, contentDescription = "Add item")
                 }
             }
         }
@@ -183,34 +218,21 @@ fun LifeManagerScreen(
         ) {
             TabRow(
                 selectedTabIndex = selectedTab,
-                containerColor = MaterialTheme.colorScheme.background
+                containerColor = Color.Transparent,
+                contentColor = tabAccent
             ) {
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, selectedContentColor = GalaxyTeal, text = { Text("Tasks", maxLines = 1) })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, selectedContentColor = if (tokens.isLight) RoyalPurple else GalaxyLavender, text = { Text("Notes", maxLines = 1) })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, selectedContentColor = if (tokens.isLight) Color(0xFFB37B00) else SoftGold, text = { Text("Study", maxLines = 1) })
+                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, selectedContentColor = if (tokens.isLight) ElectricBlue else GalaxyCyan, text = { Text("Calc", maxLines = 1) })
                 Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("Tasks", maxLines = 1) },
-                    icon = { Icon(Icons.Rounded.TaskAlt, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("Notes", maxLines = 1) },
-                    icon = { Icon(Icons.Rounded.StickyNote2, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = { Text("Calc", maxLines = 1) },
-                    icon = { Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                )
-                Tab(
-                    selected = selectedTab == 3,
+                    selected = selectedTab == 4,
                     onClick = {
-                        selectedTab = 3
+                        selectedTab = 4
                         onRefreshFiles()
                     },
-                    text = { Text("Files", maxLines = 1) },
-                    icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    selectedContentColor = ElectricBlue,
+                    text = { Text("Files", maxLines = 1) }
                 )
             }
 
@@ -237,13 +259,20 @@ fun LifeManagerScreen(
                     },
                     onDelete = onDeleteNote
                 )
-                2 -> CalculatorTabContent()
-                3 -> SavedFilesTabContent(
+                2 -> StudyTabContent(
+                    sessions = studySessions,
+                    onToggleComplete = { s -> onSaveStudySession(s.copy(isCompleted = !s.isCompleted)) },
+                    onEdit = { editingStudy = it; showStudyDialog = true },
+                    onDelete = onDeleteStudySession
+                )
+                3 -> CalculatorTabContent()
+                4 -> SavedFilesTabContent(
                     files = savedFiles,
                     onDelete = onDeleteFile
                 )
             }
         }
+    }
     }
 
     if (showTaskDialog) {
@@ -269,6 +298,17 @@ fun LifeManagerScreen(
             onSave = { note ->
                 onSaveNote(note)
                 showNoteDialog = false
+            }
+        )
+    }
+
+    if (showStudyDialog) {
+        StudyEditorDialog(
+            existing = editingStudy,
+            onDismiss = { showStudyDialog = false },
+            onSave = { session ->
+                onSaveStudySession(session)
+                showStudyDialog = false
             }
         )
     }
@@ -507,12 +547,45 @@ private fun NotesTabContent(
     onEdit: (NoteEntity) -> Unit,
     onDelete: (NoteEntity) -> Unit
 ) {
+    var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    val categories = remember(notes) {
+        (listOf("General", "Study", "Work", "Ideas") + notes.map { it.category }).distinct()
+    }
+    val filtered = remember(notes, query, selectedCategory) {
+        notes.filter { note ->
+            val matchCat = selectedCategory == null || note.category.equals(selectedCategory, ignoreCase = true)
+            val q = query.trim().lowercase()
+            val matchQ = q.isBlank() || note.title.lowercase().contains(q) || note.content.lowercase().contains(q)
+            matchCat && matchQ
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (notes.isEmpty()) {
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("Search notes offline…") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    FilterChip(selected = selectedCategory == null, onClick = { selectedCategory = null }, label = { Text("All") })
+                }
+                items(categories) { cat ->
+                    FilterChip(selected = selectedCategory == cat, onClick = { selectedCategory = cat }, label = { Text(cat) })
+                }
+            }
+        }
+        if (filtered.isEmpty()) {
             item {
                 Column(
                     modifier = Modifier
@@ -527,7 +600,7 @@ private fun NotesTabContent(
                         modifier = Modifier.size(44.dp)
                     )
                     Spacer(Modifier.height(10.dp))
-                    Text("No offline notes yet", style = MaterialTheme.typography.titleMedium)
+                    Text("No matching notes", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Tap + to jot study notes, ideas, or checklists anytime—no internet needed.",
                         style = MaterialTheme.typography.bodySmall,
@@ -537,7 +610,7 @@ private fun NotesTabContent(
                 }
             }
         } else {
-            items(notes, key = { it.id }) { note ->
+            items(filtered, key = { it.id }) { note ->
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -555,14 +628,20 @@ private fun NotesTabContent(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = note.title.ifBlank { "Untitled Note" },
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = note.title.ifBlank { "Untitled Note" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = note.category,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             IconButton(onClick = { onTogglePin(note) }) {
                                 Icon(
                                     Icons.Rounded.PushPin,
@@ -594,6 +673,182 @@ private fun NotesTabContent(
             }
         }
     }
+}
+
+@Composable
+private fun StudyTabContent(
+    sessions: List<StudySessionEntity>,
+    onToggleComplete: (StudySessionEntity) -> Unit,
+    onEdit: (StudySessionEntity) -> Unit,
+    onDelete: (StudySessionEntity) -> Unit
+) {
+    val completedCount = remember(sessions) { sessions.count { it.isCompleted } }
+    val totalMins = remember(sessions) { sessions.filter { !it.isCompleted }.sumOf { it.durationMinutes } }
+    val progress = if (sessions.isEmpty()) 0f else completedCount.toFloat() / sessions.size.toFloat()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Study Planner", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "$completedCount/${sessions.size} • $totalMins min left",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Track subjects, homework, revision & test preparation completely offline.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        if (sessions.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        Icons.Rounded.TaskAlt,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("No study sessions planned", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Tap + to add homework, revision, or exam prep.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            items(sessions, key = { it.id }) { s ->
+                val kind = StudyKind.fromRaw(s.kind)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { onToggleComplete(s) }) {
+                            Icon(
+                                imageVector = if (s.isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = "Toggle session",
+                                tint = if (s.isCompleted) SuccessMint else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "${s.subject} — ${s.topic}",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    textDecoration = if (s.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${kind.label} • ${s.durationMinutes} min",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(onClick = { onEdit(s) }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Edit session", modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { onDelete(s) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete session", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudyEditorDialog(
+    existing: StudySessionEntity?,
+    onDismiss: () -> Unit,
+    onSave: (StudySessionEntity) -> Unit
+) {
+    var subject by remember { mutableStateOf(existing?.subject ?: "") }
+    var topic by remember { mutableStateOf(existing?.topic ?: "") }
+    var kind by remember { mutableStateOf(existing?.let { StudyKind.fromRaw(it.kind) } ?: StudyKind.STUDY) }
+    var duration by remember { mutableStateOf(existing?.durationMinutes ?: 30) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "New Study Session" else "Edit Study Session") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(value = subject, onValueChange = { subject = it }, label = { Text("Subject (e.g. Math, Physics)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = topic, onValueChange = { topic = it }, label = { Text("Topic / Homework") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(StudyKind.entries) { k ->
+                        FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.label, style = MaterialTheme.typography.labelSmall) })
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf(15, 30, 45, 60, 90)) { m ->
+                        FilterChip(selected = duration == m, onClick = { duration = m }, label = { Text("${m}m", style = MaterialTheme.typography.labelSmall) })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = subject.isNotBlank() && topic.isNotBlank(),
+                onClick = {
+                    onSave(
+                        (existing ?: StudySessionEntity(subject = subject.trim(), topic = topic.trim())).copy(
+                            subject = subject.trim(),
+                            topic = topic.trim(),
+                            kind = kind.raw,
+                            durationMinutes = duration
+                        )
+                    )
+                }
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

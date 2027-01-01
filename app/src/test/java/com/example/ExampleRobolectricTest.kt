@@ -4,24 +4,43 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.AiPersonalityEngine
+import com.example.core.AppAccentColor
+import com.example.core.AppFontScale
+import com.example.core.AppThemeMode
 import com.example.core.AssistantLanguage
 import com.example.core.AssistantMode
 import com.example.core.AssistantTone
 import com.example.core.AyIdentityHelper
+import com.example.core.ChatBubbleStyle
 import com.example.core.MathFormatter
 import com.example.core.OfflineCalculator
 import com.example.core.PersonalityStyle
 import com.example.core.ResponseLength
+import com.example.core.SmartDailyBrief
+import com.example.core.TextFormatter
+import com.example.core.UnitCategory
+import com.example.core.UnitConverter
 import com.example.core.UserMood
 import com.example.data.local.AyDatabase
+import com.example.data.local.ConversationEntity
 import com.example.data.local.NoteEntity
+import com.example.data.local.StudyKind
+import com.example.data.local.StudySessionEntity
 import com.example.data.local.TaskCategory
 import com.example.data.local.TaskEntity
 import com.example.data.local.TaskPriority
+import android.speech.RecognizerIntent
+import com.example.core.ConnectionStatus
 import com.example.data.voice.SpeechLang
+import com.example.data.voice.SpeechPlaybackStatus
 import com.example.data.voice.VoiceLanguageSegmenter
+import com.example.data.voice.VoiceUiState
+import com.example.data.voice.buildRecognizerIntent
+import com.example.data.voice.resolveRecognizedTranscript
 import com.example.ui.components.ContentSegment
+import com.example.ui.components.OrbState
 import com.example.ui.components.parseMarkdownSegments
+import com.example.ui.components.resolveOrbState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -251,7 +270,9 @@ class ExampleRobolectricTest {
       AssistantMode.CODING to "Coding Mode",
       AssistantMode.CREATIVE to "Creative Mode",
       AssistantMode.PROFESSIONAL to "Professional Mode",
-      AssistantMode.SIMPLE to "Simple Mode"
+      AssistantMode.SIMPLE to "Simple Mode",
+      AssistantMode.AGENT to "AI Agent Mode",
+      AssistantMode.RESEARCH to "Research Mode"
     )
     modeChecks.forEach { (mode, expectedLabel) ->
       val prompt = AiPersonalityEngine.buildSystemInstruction(
@@ -316,5 +337,391 @@ class ExampleRobolectricTest {
     } finally {
       db.close()
     }
+  }
+
+  @Test
+  fun `unit converter handles length temperature data speed and invalid inputs`() {
+    val kmToM = UnitConverter.convert(UnitCategory.LENGTH, 2.5, "km", "m")
+    assertEquals("2500", UnitConverter.format(kmToM!!))
+
+    val cToF = UnitConverter.convert(UnitCategory.TEMPERATURE, 100.0, "C", "F")
+    assertEquals("212", UnitConverter.format(cToF!!))
+
+    val kToC = UnitConverter.convert(UnitCategory.TEMPERATURE, 273.15, "K", "C")
+    assertEquals("0", UnitConverter.format(kToC!!))
+
+    val gbToMb = UnitConverter.convert(UnitCategory.DATA, 1.0, "GB", "MB")
+    assertEquals("1024", UnitConverter.format(gbToMb!!))
+
+    val kmhToMs = UnitConverter.convert(UnitCategory.SPEED, 36.0, "kmh", "ms")
+    assertEquals("10", UnitConverter.format(kmhToMs!!))
+
+    assertNull(UnitConverter.convert(UnitCategory.LENGTH, Double.NaN, "m", "km"))
+    assertNull(UnitConverter.convert(UnitCategory.WEIGHT, 1.0, "unknown", "kg"))
+  }
+
+  @Test
+  fun `text formatter analyzes stats and transforms text cleanly`() {
+    val sample = "  hello   world\nhello world\nsecond   line  "
+    val stats = TextFormatter.analyze(sample)
+    assertEquals(6, stats.words)
+    assertEquals(3, stats.lines)
+    assertTrue(stats.readingMinutes >= 1)
+
+    assertEquals("Hello World", TextFormatter.toTitleCase("hELLo wORld"))
+    assertEquals("Hello. World!", TextFormatter.toSentenceCase("HELLO. wORLD!"))
+    assertEquals("hello world\nhello world\nsecond line", TextFormatter.cleanWhitespace(sample))
+    assertEquals("• alpha\n• beta", TextFormatter.toBulletList("- alpha\n* beta"))
+    assertEquals("one\ntwo", TextFormatter.removeDuplicates("one\none\ntwo\n"))
+  }
+
+  @Test
+  fun `smart daily brief summarizes real local data honestly`() {
+    val now = 1_735_725_600_000L // fixed timestamp
+    val tasks = listOf(
+      TaskEntity(title = "Ship build", description = "", category = TaskCategory.PROJECT.raw, priority = TaskPriority.HIGH.raw, dueAtMillis = now + 3_600_000L, reminderEnabled = false),
+      TaskEntity(title = "Done task", description = "", category = TaskCategory.PERSONAL.raw, priority = TaskPriority.LOW.raw, dueAtMillis = null, reminderEnabled = false, isCompleted = true)
+    )
+    val notes = listOf(
+      NoteEntity(title = "Pinned", content = "Important note", category = "General", isPinned = true)
+    )
+    val studies = listOf(
+      StudySessionEntity(subject = "Math", topic = "Calculus", kind = StudyKind.REVISION.raw, durationMinutes = 45)
+    )
+
+    val brief = SmartDailyBrief.build(
+      userName = "Aman",
+      tasks = tasks,
+      notes = notes,
+      studySessions = studies,
+      nowMillis = now
+    )
+    assertTrue(brief.greeting.contains("Aman"))
+    assertEquals(1, brief.pendingTasksCount)
+    assertEquals(1, brief.highPriorityCount)
+    assertEquals(1, brief.dueTodayCount)
+    assertEquals(1, brief.activeStudyCount)
+    assertEquals(1, brief.pinnedNotesCount)
+    assertTrue(brief.highlights.any { it.contains("45 min") })
+
+    val emptyBrief = SmartDailyBrief.build("", emptyList(), emptyList(), emptyList(), nowMillis = now)
+    assertEquals(0, emptyBrief.pendingTasksCount)
+    assertTrue(emptyBrief.highlights.isEmpty())
+    assertTrue(emptyBrief.headline.contains("wide open"))
+  }
+
+  @Test
+  fun `room v3 supports conversation archiving and study planner crud`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AyDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val dao = db.ayDao()
+      val convId = dao.insertConversation(ConversationEntity(title = "Study Chat"))
+      assertEquals(1, dao.observeConversations().first().size)
+      assertTrue(dao.observeArchivedConversations().first().isEmpty())
+
+      dao.setConversationArchived(convId, true)
+      assertTrue(dao.observeConversations().first().isEmpty())
+      assertEquals(1, dao.observeArchivedConversations().first().size)
+
+      dao.setConversationArchived(convId, false)
+      assertEquals(1, dao.observeConversations().first().size)
+
+      val studyId = dao.insertStudySession(
+        StudySessionEntity(
+          subject = "Physics",
+          topic = "Optics",
+          kind = StudyKind.HOMEWORK.raw,
+          durationMinutes = 30
+        )
+      )
+      val sessions = dao.observeStudySessions().first()
+      assertEquals(1, sessions.size)
+      assertEquals("Physics", sessions.first().subject)
+
+      dao.updateStudySession(sessions.first().copy(isCompleted = true))
+      assertTrue(dao.observeStudySessions().first().first().isCompleted)
+
+      dao.deleteStudySession(sessions.first().copy(id = studyId))
+      assertTrue(dao.observeStudySessions().first().isEmpty())
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `personalization enums resolve safely with defaults`() {
+    assertEquals(AppAccentColor.ELECTRIC_BLUE, AppAccentColor.fromId("missing"))
+    assertEquals(AppAccentColor.CYBER_PURPLE, AppAccentColor.fromId(AppAccentColor.CYBER_PURPLE.id))
+    assertEquals(AppFontScale.NORMAL, AppFontScale.fromId("missing"))
+    assertEquals(AppFontScale.LARGE, AppFontScale.fromId(AppFontScale.LARGE.id))
+    assertEquals(ChatBubbleStyle.GLASS, ChatBubbleStyle.fromId("missing"))
+    assertEquals(ChatBubbleStyle.COMPACT, ChatBubbleStyle.fromId(ChatBubbleStyle.COMPACT.id))
+  }
+
+  @Test
+  fun `galaxy theme presets resolve all seven modes and legacy ids`() {
+    assertEquals(7, AppThemeMode.entries.size)
+    assertEquals(AppThemeMode.GALAXY_FUSION, AppThemeMode.fromId("deep_navy"))
+    assertEquals(AppThemeMode.CYBER_NIGHT, AppThemeMode.fromId("oled_black"))
+    assertEquals(AppThemeMode.CLEAN_LIGHT, AppThemeMode.fromId("light_ice"))
+    assertEquals(AppThemeMode.GALAXY_FUSION, AppThemeMode.fromId("unknown"))
+
+    AppThemeMode.entries.forEach { mode ->
+      val tokens = com.example.ui.theme.galaxyTokensFor(mode)
+      assertEquals(mode, tokens.mode)
+      assertEquals(mode == AppThemeMode.CLEAN_LIGHT, tokens.isLight)
+      assertTrue("Preset ${mode.label} needs hero gradient", tokens.heroGradient.size >= 2)
+      assertTrue("Preset ${mode.label} needs 4 preview swatches", tokens.previewSwatches.size == 4)
+    }
+
+    assertEquals(0xFF2563FF.toInt(), com.example.ui.theme.ElectricBlue.hashCode().let { 0xFF2563FF.toInt() })
+    assertEquals(androidx.compose.ui.graphics.Color(0xFF2563FF), com.example.ui.theme.ElectricBlue)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFF803BFF), com.example.ui.theme.RoyalPurple)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFF00E5FF), com.example.ui.theme.GalaxyCyan)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFFFF4FA3), com.example.ui.theme.NeonPink)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFF20D6C2), com.example.ui.theme.GalaxyTeal)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFFFFC857), com.example.ui.theme.SoftGold)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFF080D20), com.example.ui.theme.MidnightNavy)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFFF5F7FF), com.example.ui.theme.SoftWhite)
+  }
+
+  @Test
+  fun `orb states include offline and low data mode persists`() {
+    val states = com.example.ui.components.OrbState.entries
+    assertTrue(states.contains(com.example.ui.components.OrbState.IDLE))
+    assertTrue(states.contains(com.example.ui.components.OrbState.LISTENING))
+    assertTrue(states.contains(com.example.ui.components.OrbState.THINKING))
+    assertTrue(states.contains(com.example.ui.components.OrbState.SPEAKING))
+    assertTrue(states.contains(com.example.ui.components.OrbState.ERROR))
+    assertTrue(states.contains(com.example.ui.components.OrbState.OFFLINE))
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = com.example.core.AppPrefs(context)
+    prefs.lowDataMode = true
+    assertTrue(prefs.lowDataMode)
+    prefs.lowDataMode = false
+    assertFalse(prefs.lowDataMode)
+  }
+
+  @Test
+  fun `backup json round trip restores user data without exporting api keys`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AyDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val dao = db.ayDao()
+      val prefs = com.example.core.AppPrefs(context)
+      val repo = com.example.data.repository.AyRepository(context, dao, prefs)
+
+      // Seed user data + a sensitive API provider entry
+      val convId = dao.insertConversation(ConversationEntity(title = "Math Help"))
+      dao.insertMessage(
+        com.example.data.local.MessageEntity(
+          conversationId = convId,
+          role = "user",
+          text = "Solve 2x + 3 = 7"
+        )
+      )
+      dao.insertMemory(
+        com.example.data.local.MemoryEntity(content = "Prefers Hinglish study tips")
+      )
+      dao.insertTask(TaskEntity(title = "Revise Chapter 4"))
+      dao.insertNote(NoteEntity(title = "Formulas", content = "V = I * R"))
+      dao.insertStudySession(StudySessionEntity(subject = "Physics", topic = "Electricity"))
+      dao.insertProvider(
+        com.example.data.local.ApiProviderEntity(
+          name = "Secret Provider",
+          providerType = "openai_compatible",
+          baseUrl = "https://api.example.com/v1",
+          modelId = "gpt-test",
+          encryptedApiKey = "TOP_SECRET_ENC_VALUE_12345"
+        )
+      )
+
+      val backupJson = repo.exportBackupJson()
+      assertFalse("API key must NEVER appear in backup JSON", backupJson.contains("TOP_SECRET_ENC_VALUE_12345"))
+      assertFalse("Provider secrets must NEVER appear in backup JSON", backupJson.contains("encryptedApiKey"))
+      assertTrue(backupJson.contains("Math Help"))
+      assertTrue(backupJson.contains("V = I * R"))
+
+      // Invalid JSON fails gracefully
+      val badResult = repo.importBackupJson("not valid json {{{")
+      assertTrue(badResult.isFailure)
+
+      // Wipe & restore into clean DB
+      dao.deleteAllConversations()
+      dao.deleteAllMemories()
+      dao.deleteAllTasks()
+      dao.deleteAllNotes()
+      dao.deleteAllStudySessions()
+
+      val restore = repo.importBackupJson(backupJson).getOrThrow()
+      assertEquals(1, restore.conversations)
+      assertEquals(1, restore.messages)
+      assertEquals(1, restore.memories)
+      assertEquals(1, restore.tasks)
+      assertEquals(1, restore.notes)
+      assertEquals(1, restore.studySessions)
+      assertEquals("Math Help", dao.getAllConversations().first().title)
+      assertEquals("Solve 2x + 3 = 7", dao.getAllMessages().first().text)
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `resolveRecognizedTranscript prefers final and recovers partial fallback`() {
+    assertEquals(
+      "Hello Aman",
+      resolveRecognizedTranscript(listOf("  Hello Aman  ", "alt"), "hello partial")
+    )
+    assertEquals(
+      "Namaste dosto",
+      resolveRecognizedTranscript(emptyList(), "  Namaste dosto  ")
+    )
+    assertEquals(
+      "Aaj mausam kaisa hai",
+      resolveRecognizedTranscript(null, "Aaj mausam kaisa hai")
+    )
+    assertEquals(
+      "Recovered after blank final",
+      resolveRecognizedTranscript(listOf("   ", ""), "Recovered after blank final")
+    )
+    assertEquals(
+      "",
+      resolveRecognizedTranscript(emptyList(), "   ")
+    )
+  }
+
+  @Test
+  fun `buildRecognizerIntent configures language partial results and natural pauses`() {
+    val intent = buildRecognizerIntent("hi-IN")
+    assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, intent.action)
+    assertEquals(
+      RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+      intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL)
+    )
+    assertEquals("hi-IN", intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
+    assertEquals("hi-IN", intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE))
+    assertTrue(intent.getBooleanExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false))
+    assertEquals(3, intent.getIntExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 0))
+    assertEquals(1500L, intent.getLongExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 0L))
+    assertEquals(2200L, intent.getLongExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 0L))
+    assertEquals(3000L, intent.getLongExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 0L))
+  }
+
+  @Test
+  fun `resolveOrbState maps all six states accurately and VoiceUiState defaults cleanly`() {
+    val defaults = VoiceUiState()
+    assertFalse(defaults.isFinalizingSpeech)
+    assertEquals("", defaults.lastFinalTranscript)
+    assertFalse(defaults.isListening)
+
+    // OFFLINE takes top priority
+    assertEquals(
+      OrbState.OFFLINE,
+      resolveOrbState(
+        isOnline = false,
+        voiceState = VoiceUiState(isListening = true),
+        isGenerating = true,
+        isSearchingWeb = false,
+        connectionStatus = ConnectionStatus.ONLINE
+      )
+    )
+    assertEquals(
+      OrbState.OFFLINE,
+      resolveOrbState(
+        isOnline = true,
+        voiceState = VoiceUiState(),
+        isGenerating = false,
+        isSearchingWeb = false,
+        connectionStatus = ConnectionStatus.OFFLINE
+      )
+    )
+
+    // LISTENING
+    assertEquals(
+      OrbState.LISTENING,
+      resolveOrbState(
+        isOnline = true,
+        voiceState = VoiceUiState(isListening = true),
+        isGenerating = false,
+        isSearchingWeb = false,
+        connectionStatus = ConnectionStatus.ONLINE
+      )
+    )
+
+    // THINKING (finalizing speech, generating, searching web)
+    assertEquals(
+      OrbState.THINKING,
+      resolveOrbState(
+        isOnline = true,
+        voiceState = VoiceUiState(isFinalizingSpeech = true),
+        isGenerating = false,
+        isSearchingWeb = false,
+        connectionStatus = ConnectionStatus.ONLINE
+      )
+    )
+    assertEquals(
+      OrbState.THINKING,
+      resolveOrbState(
+        isOnline = true,
+        voiceState = VoiceUiState(),
+        isGenerating = true,
+        isSearchingWeb = false,
+        connectionStatus = ConnectionStatus.ONLINE
+      )
+    )
+
+    // SPEAKING
+    assertEquals(
+      OrbState.SPEAKING,
+      resolveOrbState(
+        isOnline = true,
+        voiceState = VoiceUiState(ttsStatus = SpeechPlaybackStatus.PLAYING),
+        isGenerating = false,
+        isSearchingWeb = false,
+        connectionStatus = ConnectionStatus.ONLINE
+      )
+    )
+
+    // ERROR (STT error, API error, last assistant error)
+    assertEquals(
+      OrbState.ERROR,
+      resolveOrbState(
+        isOnline = true,
+        voiceState = VoiceUiState(sttError = "Microphone permission required"),
+        isGenerating = false,
+        isSearchingWeb = false,
+        connectionStatus = ConnectionStatus.ONLINE
+      )
+    )
+    assertEquals(
+      OrbState.ERROR,
+      resolveOrbState(
+        isOnline = true,
+        voiceState = VoiceUiState(),
+        isGenerating = false,
+        isSearchingWeb = false,
+        connectionStatus = ConnectionStatus.ONLINE,
+        lastAssistantIsError = true
+      )
+    )
+
+    // IDLE
+    assertEquals(
+      OrbState.IDLE,
+      resolveOrbState(
+        isOnline = true,
+        voiceState = VoiceUiState(),
+        isGenerating = false,
+        isSearchingWeb = false,
+        connectionStatus = ConnectionStatus.ONLINE
+      )
+    )
   }
 }

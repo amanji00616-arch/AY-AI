@@ -40,7 +40,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddTask
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Calculate
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -64,15 +67,20 @@ import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ShortText
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WorkOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -84,6 +92,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -111,6 +120,8 @@ import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.core.AiPersonalityEngine
 import com.example.core.AssistantMode
+import com.example.core.ChatBubbleStyle
+import com.example.core.ConnectionStatus
 import com.example.core.MathFormatter
 import com.example.data.files.PreparedAttachment
 import com.example.data.local.ApiProviderEntity
@@ -124,8 +135,19 @@ import com.example.data.voice.SpeechPlaybackStatus
 import com.example.data.voice.VoiceUiState
 import com.example.ui.SettingsSnapshot
 import com.example.ui.components.AyAiOrb
+import com.example.ui.components.AyBrandGradientBackground
+import com.example.ui.components.AyBrandLogo
+import com.example.ui.components.GalaxyLoadingBar
 import com.example.ui.components.OrbState
 import com.example.ui.components.RichMessageBody
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.GalaxyLavender
+import com.example.ui.theme.GalaxyMint
+import com.example.ui.theme.GalaxyTeal
+import com.example.ui.theme.LocalChatBubbleStyle
+import com.example.ui.theme.LocalGalaxyTokens
+import com.example.ui.theme.RoyalPurple
+import com.example.ui.theme.SkyBlue
 import com.example.ui.theme.SuccessMint
 import com.example.ui.theme.WarningAmber
 import java.io.File
@@ -145,6 +167,7 @@ fun ChatScreen(
     activeWebSources: List<WebSource>,
     activeProvider: ApiProviderEntity?,
     isOnline: Boolean,
+    connectionStatus: ConnectionStatus,
     settings: SettingsSnapshot,
     voiceState: VoiceUiState,
     showMenuButton: Boolean,
@@ -167,14 +190,19 @@ fun ChatScreen(
     onSpeakMessage: (MessageEntity) -> Unit,
     onStopSpeaking: () -> Unit,
     onSaveMemory: (String, MemoryCategory) -> Unit,
+    onSaveAsNote: (String, String) -> Unit,
+    onSaveAsTask: (String, String) -> Unit,
     onOpenApiProviders: () -> Unit,
     onOpenImageStudio: () -> Unit,
     onOpenLifeManager: () -> Unit,
+    onOpenVoiceOrb: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     var showAttachSheet by remember { mutableStateOf(false) }
+    var pendingNoteFromAi by remember { mutableStateOf<String?>(null) }
+    var pendingTaskFromAi by remember { mutableStateOf<String?>(null) }
 
     // Zero-permission Photo Picker (Play Policy compliant)
     val imagePicker = rememberLauncherForActivityResult(
@@ -212,9 +240,11 @@ fun ChatScreen(
     }
 
     val currentOrbState = when {
+        !isOnline -> OrbState.OFFLINE
         voiceState.isListening -> OrbState.LISTENING
         isGenerating || isSearchingWeb -> OrbState.THINKING
         voiceState.ttsStatus == SpeechPlaybackStatus.PLAYING -> OrbState.SPEAKING
+        !voiceState.sttError.isNullOrBlank() || connectionStatus == ConnectionStatus.API_ERROR -> OrbState.ERROR
         else -> OrbState.IDLE
     }
 
@@ -242,7 +272,7 @@ fun ChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clickable(onClick = onOpenApiProviders)
                     ) {
-                        AyAiOrb(size = 28.dp, state = currentOrbState, showMonogram = false)
+                        AyBrandLogo(size = 28.dp, cornerRadius = 8.dp)
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
@@ -267,7 +297,17 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    OnlineStatusPill(isOnline = isOnline, modifier = Modifier.padding(end = 4.dp))
+                    ConnectionStatusPill(status = connectionStatus, modifier = Modifier.padding(end = 2.dp))
+                    IconButton(
+                        onClick = onOpenVoiceOrb,
+                        modifier = Modifier.testTag("chat_open_orb_button")
+                    ) {
+                        AyAiOrb(
+                            size = 26.dp,
+                            state = currentOrbState,
+                            showMonogram = false
+                        )
+                    }
                     if (voiceState.ttsStatus != SpeechPlaybackStatus.IDLE) {
                         IconButton(onClick = onStopSpeaking) {
                             Icon(
@@ -296,16 +336,9 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.background,
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                            MaterialTheme.colorScheme.background
-                        )
-                    )
-                )
         ) {
+            AyBrandGradientBackground(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxSize()) {
             AnimatedVisibility(visible = !isOnline) {
                 Surface(
                     color = WarningAmber.copy(alpha = 0.14f),
@@ -370,6 +403,7 @@ fun ChatScreen(
                                 message = msg,
                                 voiceState = voiceState,
                                 showRegenerateContinue = isLastAssistant && !isGenerating,
+                                showResponseActions = !isGenerating && msg.role == MessageRole.ASSISTANT.raw && !msg.isError,
                                 onCopy = {
                                     copyToClipboard(context, MathFormatter.cleanLatexToReadable(msg.text))
                                     onToast("Message copied ✅")
@@ -383,6 +417,13 @@ fun ChatScreen(
                                 onContinue = onContinue,
                                 onSaveMemory = {
                                     onSaveMemory(msg.text.take(220), MemoryCategory.PREFERENCE)
+                                },
+                                onSendActionPrompt = onSendQuickPrompt,
+                                onRequestSaveAsNote = {
+                                    pendingNoteFromAi = MathFormatter.cleanLatexToReadable(msg.text)
+                                },
+                                onRequestSaveAsTask = {
+                                    pendingTaskFromAi = MathFormatter.cleanLatexToReadable(msg.text)
                                 },
                                 onToast = onToast
                             )
@@ -440,6 +481,8 @@ fun ChatScreen(
             }
 
             // Composer Bar
+            }
+            }
             ChatComposerBar(
                 text = composerText,
                 activeMode = settings.activeMode,
@@ -522,6 +565,88 @@ fun ChatScreen(
             }
         }
     }
+
+    pendingNoteFromAi?.let { content ->
+        val defaultTitle = remember(content) { deriveQuickTitle(content, "AI Note") }
+        var noteTitle by remember(content) { mutableStateOf(defaultTitle) }
+        AlertDialog(
+            onDismissRequest = { pendingNoteFromAi = null },
+            title = { Text("Save Reply as Note") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Save this AI response directly into your offline Smart Notes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = noteTitle,
+                        onValueChange = { noteTitle = it },
+                        label = { Text("Note title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveAsNote(noteTitle.trim().ifBlank { defaultTitle }, content)
+                        pendingNoteFromAi = null
+                    },
+                    modifier = Modifier.testTag("confirm_save_ai_note")
+                ) {
+                    Text("Save Note")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingNoteFromAi = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    pendingTaskFromAi?.let { content ->
+        val defaultTitle = remember(content) { deriveQuickTitle(content, "AI Task") }
+        var taskTitle by remember(content) { mutableStateOf(defaultTitle) }
+        AlertDialog(
+            onDismissRequest = { pendingTaskFromAi = null },
+            title = { Text("Create Task from Reply") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Add this AI response as a new task in your Life Manager.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = taskTitle,
+                        onValueChange = { taskTitle = it },
+                        label = { Text("Task title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveAsTask(taskTitle.trim().ifBlank { defaultTitle }, content)
+                        pendingTaskFromAi = null
+                    },
+                    modifier = Modifier.testTag("confirm_save_ai_task")
+                ) {
+                    Text("Create Task")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingTaskFromAi = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -559,7 +684,17 @@ private fun WelcomeHeroView(
         verticalArrangement = Arrangement.Center
     ) {
         item {
-            AyAiOrb(size = 128.dp, state = orbState, showMonogram = true)
+            Box(contentAlignment = Alignment.Center) {
+                if (orbState != OrbState.IDLE) {
+                    AyAiOrb(size = 136.dp, state = orbState, showMonogram = false)
+                }
+                AyBrandLogo(
+                    size = 104.dp,
+                    cornerRadius = 26.dp,
+                    showNeonBorder = true,
+                    showGlow = true
+                )
+            }
             Spacer(Modifier.height(16.dp))
             Text(
                 text = when (settings.activeMode) {
@@ -570,6 +705,8 @@ private fun WelcomeHeroView(
                     AssistantMode.CREATIVE -> "Let's spark something creative!"
                     AssistantMode.PROFESSIONAL -> "Polished writing, ready fast."
                     AssistantMode.SIMPLE -> "Simple, clear answers. No jargon!"
+                    AssistantMode.AGENT -> "Let's turn your goal into steps!"
+                    AssistantMode.RESEARCH -> "Deep, structured briefs ready."
                 },
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground,
@@ -758,6 +895,7 @@ private fun ChatMessageBubble(
     message: MessageEntity,
     voiceState: VoiceUiState,
     showRegenerateContinue: Boolean,
+    showResponseActions: Boolean,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onSpeakToggle: () -> Unit,
@@ -765,11 +903,30 @@ private fun ChatMessageBubble(
     onRegenerate: () -> Unit,
     onContinue: () -> Unit,
     onSaveMemory: () -> Unit,
+    onSendActionPrompt: (String) -> Unit,
+    onRequestSaveAsNote: () -> Unit,
+    onRequestSaveAsTask: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val isUser = message.role == MessageRole.USER.raw
     val webSources = remember(message.webSourcesJson) { WebSource.listFromJson(message.webSourcesJson) }
     val uriHandler = LocalUriHandler.current
+    val bubbleStyle = LocalChatBubbleStyle.current
+    val tokens = LocalGalaxyTokens.current
+
+    val userShape = when (bubbleStyle) {
+        ChatBubbleStyle.GLASS -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
+        ChatBubbleStyle.ELEVATED -> RoundedCornerShape(16.dp)
+        ChatBubbleStyle.COMPACT -> RoundedCornerShape(12.dp)
+    }
+    val assistantShape = when (bubbleStyle) {
+        ChatBubbleStyle.GLASS -> RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+        ChatBubbleStyle.ELEVATED -> RoundedCornerShape(16.dp)
+        ChatBubbleStyle.COMPACT -> RoundedCornerShape(12.dp)
+    }
+    val bubblePadding = if (bubbleStyle == ChatBubbleStyle.COMPACT) 10.dp else 14.dp
+    val userElevation = if (bubbleStyle == ChatBubbleStyle.ELEVATED) 4.dp else 0.dp
+    val assistantElevation = if (bubbleStyle == ChatBubbleStyle.ELEVATED) 3.dp else 0.dp
 
     if (isUser) {
         Column(
@@ -777,15 +934,26 @@ private fun ChatMessageBubble(
             horizontalAlignment = Alignment.End
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
-                border = androidx.compose.foundation.BorderStroke(
+                color = when (bubbleStyle) {
+                    ChatBubbleStyle.GLASS -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (tokens.isLight) 0.9f else 0.78f)
+                    ChatBubbleStyle.ELEVATED -> MaterialTheme.colorScheme.primaryContainer
+                    ChatBubbleStyle.COMPACT -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                },
+                shape = userShape,
+                tonalElevation = userElevation,
+                shadowElevation = userElevation,
+                border = if (bubbleStyle == ChatBubbleStyle.COMPACT) null else androidx.compose.foundation.BorderStroke(
                     1.dp,
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    Brush.linearGradient(
+                        listOf(
+                            tokens.primary.copy(alpha = if (bubbleStyle == ChatBubbleStyle.GLASS) 0.65f else 0.35f),
+                            tokens.secondary.copy(alpha = if (bubbleStyle == ChatBubbleStyle.GLASS) 0.45f else 0.25f)
+                        )
+                    )
                 ),
                 modifier = Modifier.widthIn(max = 310.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(bubblePadding)) {
                     if (message.attachmentType == AttachmentType.IMAGE.raw && message.attachmentLocalPath.isNotBlank()) {
                         AsyncImage(
                             model = File(message.attachmentLocalPath),
@@ -874,17 +1042,36 @@ private fun ChatMessageBubble(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Surface(
-                    color = if (message.isError) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                    else MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
-                    border = androidx.compose.foundation.BorderStroke(
+                    color = when {
+                        message.isError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                        bubbleStyle == ChatBubbleStyle.GLASS -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)
+                        bubbleStyle == ChatBubbleStyle.ELEVATED -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        else -> MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    shape = assistantShape,
+                    tonalElevation = assistantElevation,
+                    shadowElevation = assistantElevation,
+                    border = if (bubbleStyle == ChatBubbleStyle.COMPACT && !message.isError) null else androidx.compose.foundation.BorderStroke(
                         1.dp,
-                        if (message.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                        else MaterialTheme.colorScheme.outlineVariant
+                        when {
+                            message.isError -> Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.65f),
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                                )
+                            )
+                            bubbleStyle == ChatBubbleStyle.GLASS -> tokens.borderBrush()
+                            else -> Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.outlineVariant,
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                )
+                            )
+                        }
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(bubblePadding)) {
                         if (message.usedWebSearch && webSources.isNotEmpty()) {
                             Surface(
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
@@ -1068,8 +1255,121 @@ private fun ChatMessageBubble(
                         }
                     }
                 }
+
+                // Quick Smart Response Actions
+                if (showResponseActions) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        item {
+                            ResponseActionChip(
+                                icon = Icons.Rounded.UnfoldMore,
+                                label = "Explain More",
+                                tintColor = ElectricBlue,
+                                onClick = {
+                                    onSendActionPrompt("Explain your previous answer in more detail with clear examples.")
+                                }
+                            )
+                        }
+                        item {
+                            ResponseActionChip(
+                                icon = Icons.Rounded.ShortText,
+                                label = "Make Shorter",
+                                tintColor = SkyBlue,
+                                onClick = {
+                                    onSendActionPrompt("Summarize your previous answer concisely in a few bullet points.")
+                                }
+                            )
+                        }
+                        item {
+                            ResponseActionChip(
+                                icon = Icons.Rounded.AutoFixHigh,
+                                label = "Simplify",
+                                tintColor = GalaxyTeal,
+                                onClick = {
+                                    onSendActionPrompt("Explain your previous answer in very simple, beginner-friendly language.")
+                                }
+                            )
+                        }
+                        item {
+                            ResponseActionChip(
+                                icon = Icons.Rounded.Translate,
+                                label = "Translate",
+                                tintColor = RoyalPurple,
+                                onClick = {
+                                    onSendActionPrompt("Translate your previous answer into Hindi (Devanagari) and simple English.")
+                                }
+                            )
+                        }
+                        item {
+                            ResponseActionChip(
+                                icon = Icons.Rounded.NoteAdd,
+                                label = "Save Note",
+                                tintColor = GalaxyLavender,
+                                onClick = onRequestSaveAsNote
+                            )
+                        }
+                        item {
+                            ResponseActionChip(
+                                icon = Icons.Rounded.AddTask,
+                                label = "Save Task",
+                                tintColor = GalaxyMint,
+                                onClick = onRequestSaveAsTask
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ResponseActionChip(
+    icon: ImageVector,
+    label: String,
+    tintColor: Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit
+) {
+    val isLight = LocalGalaxyTokens.current.isLight
+    val effectiveTint = if (isLight && tintColor == GalaxyLavender) RoyalPurple else tintColor
+    AssistChip(
+        onClick = onClick,
+        leadingIcon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = effectiveTint
+            )
+        },
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall
+            )
+        },
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = effectiveTint.copy(alpha = if (isLight) 0.10f else 0.12f),
+            labelColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            effectiveTint.copy(alpha = 0.35f)
+        )
+    )
+}
+
+private fun deriveQuickTitle(text: String, fallback: String): String {
+    val firstLine = text.lineSequence()
+        .map { it.replace(Regex("[#*_>`]"), "").trim() }
+        .firstOrNull { it.isNotBlank() }
+        .orEmpty()
+    return when {
+        firstLine.length > 48 -> firstLine.take(48).trimEnd() + "…"
+        firstLine.isNotBlank() -> firstLine
+        else -> fallback
     }
 }
 
@@ -1121,13 +1421,8 @@ private fun StreamingAssistantBubble(
                         )
                     }
                     RichMessageBody(text = streamingText, onCopyToast = onToast)
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .clip(CircleShape)
-                    )
+                    Spacer(Modifier.height(8.dp))
+                    GalaxyLoadingBar(height = 3.dp)
                 }
             }
         }
@@ -1328,22 +1623,39 @@ private fun ChatComposerBar(
                 }
 
                 val canSend = text.isNotBlank() || pendingAttachment != null
-                IconButton(
-                    onClick = { if (isGenerating) onStop() else onSend() },
-                    enabled = isGenerating || canSend,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = if (isGenerating) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.primary,
-                        contentColor = if (isGenerating) MaterialTheme.colorScheme.onError
-                        else MaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                    ),
-                    modifier = Modifier.testTag(if (isGenerating) "stop_button" else "send_button")
+                val tokens = LocalGalaxyTokens.current
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isGenerating -> Brush.linearGradient(
+                                    listOf(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error)
+                                )
+                                canSend -> Brush.linearGradient(tokens.heroGradient)
+                                else -> Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    )
+                                )
+                            }
+                        )
+                        .clickable(enabled = isGenerating || canSend) {
+                            if (isGenerating) onStop() else onSend()
+                        }
+                        .testTag(if (isGenerating) "stop_button" else "send_button"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isGenerating) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = if (isGenerating) "Stop generating" else "Send message"
+                        contentDescription = if (isGenerating) "Stop generating" else "Send message",
+                        tint = when {
+                            isGenerating -> MaterialTheme.colorScheme.onError
+                            canSend -> Color.White
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        }
                     )
                 }
             }

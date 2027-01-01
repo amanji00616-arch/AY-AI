@@ -55,6 +55,20 @@ enum class AssistantMode(
         shortLabel = "Simple",
         badgeEmoji = "✨",
         description = "Easy, short, jargon-free answers anyone can understand immediately"
+    ),
+    AGENT(
+        id = "agent",
+        label = "AI Agent Mode",
+        shortLabel = "Agent",
+        badgeEmoji = "🤖",
+        description = "Step-by-step goal planner, action checklists, milestones & structured execution"
+    ),
+    RESEARCH(
+        id = "research",
+        label = "Research Mode",
+        shortLabel = "Research",
+        badgeEmoji = "🔬",
+        description = "Structured deep-dive briefs, pros/cons, comparisons & real web sources when enabled"
     );
 
     companion object {
@@ -321,6 +335,19 @@ object AiPersonalityEngine {
                 - Explain everything in the simplest, clearest, shortest way possible using everyday language and zero technical jargon.
                 - Use short bullet points and one simple real-life example whenever helpful.
             """.trimIndent()
+
+            AssistantMode.AGENT -> """
+                ACTIVE MODE: AI Agent Mode (Goal Planner)
+                - Act as a methodical, proactive personal project strategist.
+                - Break complex goals into clear phases: Objective, Assumptions/Info Needed, Step-by-Step Action Checklist (ready to save as Tasks), Time/Priority Estimates, Risks & Fallback Plan, and Immediate First Step.
+                - Be strictly honest: do NOT pretend to have sent emails, opened apps, edited external files, or executed code on the user's device. Give copyable templates or checklists instead.
+            """.trimIndent()
+
+            AssistantMode.RESEARCH -> """
+                ACTIVE MODE: Research Mode
+                - Provide structured, analytical briefs: Executive Summary, Key Findings, Comparison Table (when comparing options), Trade-offs/Limitations, Confidence Level, and Suggested Follow-up Questions.
+                - If verified web search sources are provided in context, cite them clearly. If NO web search results are supplied, explicitly state that you are answering from general knowledge without live browsing—NEVER fabricate URLs or live citations.
+            """.trimIndent()
         }
 
         val formattingRules = """
@@ -356,6 +383,8 @@ object AiPersonalityEngine {
         AssistantMode.CREATIVE -> "Pitch a story, script, or prompt…"
         AssistantMode.PROFESSIONAL -> "Draft an email, report, or message…"
         AssistantMode.SIMPLE -> "Ask anything simply…"
+        AssistantMode.AGENT -> "Describe a goal to plan step by step…"
+        AssistantMode.RESEARCH -> "Enter a topic for a deep research brief…"
     }
 
     fun quickPromptsForMode(mode: AssistantMode): List<Triple<String, String, String>> = when (mode) {
@@ -400,6 +429,18 @@ object AiPersonalityEngine {
             Triple("math", "Easy Percentage", "How do I quickly calculate 15% discount on any price in my head?"),
             Triple("hindi", "Simple Hindi", "Explain how the Internet works in very simple, friendly Hindi."),
             Triple("study", "Daily Focus Tip", "Give me 3 simple steps to finish my homework faster without getting bored.")
+        )
+        AssistantMode.AGENT -> listOf(
+            Triple("pro", "7-Day Study Plan", "Act as my study planner: create a realistic 7-day exam revision plan with daily checklist tasks and buffer time."),
+            Triple("code", "App Launch Plan", "Create a step-by-step MVP checklist to design, build, test, and publish a small Android app."),
+            Triple("pro", "Content Workflow", "Build a weekly YouTube Shorts production checklist from idea to upload."),
+            Triple("study", "Habit Roadmap", "Help me design a 30-day coding practice plan with 45 minutes a day and milestones.")
+        )
+        AssistantMode.RESEARCH -> listOf(
+            Triple("compare", "Tech Brief", "Create a structured research brief comparing local on-device AI vs cloud AI for mobile apps, with a comparison table."),
+            Triple("study", "Concept Deep Dive", "Give me a structured research summary of how battery fast-charging works, its benefits, and battery wear trade-offs."),
+            Triple("compare", "Career Paths", "Compare Android Development, Web Development, and Data Science for beginners with pros, cons, and next steps."),
+            Triple("code", "Framework Brief", "Analyze Kotlin Compose vs Flutter for solo developers including ecosystem, performance, and learning curve.")
         )
     }
 }
