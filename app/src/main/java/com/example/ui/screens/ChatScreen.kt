@@ -144,6 +144,7 @@ fun ChatScreen(
     streamingModelName: String,
     activeWebSources: List<WebSource>,
     activeProvider: ApiProviderEntity?,
+    isOnline: Boolean,
     settings: SettingsSnapshot,
     voiceState: VoiceUiState,
     showMenuButton: Boolean,
@@ -168,6 +169,7 @@ fun ChatScreen(
     onSaveMemory: (String, MemoryCategory) -> Unit,
     onOpenApiProviders: () -> Unit,
     onOpenImageStudio: () -> Unit,
+    onOpenLifeManager: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -265,6 +267,7 @@ fun ChatScreen(
                     }
                 },
                 actions = {
+                    OnlineStatusPill(isOnline = isOnline, modifier = Modifier.padding(end = 4.dp))
                     if (voiceState.ttsStatus != SpeechPlaybackStatus.IDLE) {
                         IconButton(onClick = onStopSpeaking) {
                             Icon(
@@ -303,6 +306,36 @@ fun ChatScreen(
                     )
                 )
         ) {
+            AnimatedVisibility(visible = !isOnline) {
+                Surface(
+                    color = WarningAmber.copy(alpha = 0.14f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, WarningAmber.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .clickable(onClick = onOpenLifeManager)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Offline Basic Mode — cloud AI needs internet. Tap for Tasks, Notes, Calc & Files.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Open",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = WarningAmber,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                }
+            }
             // Main Message List or Hero Welcome
             Box(
                 modifier = Modifier
@@ -531,10 +564,12 @@ private fun WelcomeHeroView(
             Text(
                 text = when (settings.activeMode) {
                     AssistantMode.GENERAL -> "Hey there! How can I help?"
-                    AssistantMode.STUDY -> "Ready to crush Study Mode!"
+                    AssistantMode.FUNNY -> "Ready for some laughs & genius help! 😂"
+                    AssistantMode.STUDY -> "Ready to crush Teacher Mode!"
                     AssistantMode.CODING -> "Let's build & debug smart!"
                     AssistantMode.CREATIVE -> "Let's spark something creative!"
                     AssistantMode.PROFESSIONAL -> "Polished writing, ready fast."
+                    AssistantMode.SIMPLE -> "Simple, clear answers. No jargon!"
                 },
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground,

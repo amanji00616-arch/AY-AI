@@ -113,6 +113,18 @@ class AppPrefs(context: Context) {
         get() = prefs.getString(KEY_TTS_VOICE, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_TTS_VOICE, value).apply()
 
+    var voiceEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VOICE_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_VOICE_ENABLED, value).apply()
+
+    var autoSpeakEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SPEAK, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_SPEAK, value).apply()
+
+    var voiceGenderId: String
+        get() = prefs.getString(KEY_VOICE_GENDER, "female").orEmpty().ifBlank { "female" }
+        set(value) = prefs.edit().putString(KEY_VOICE_GENDER, value).apply()
+
     fun isWebSearchReady(): Boolean {
         val provider = webSearchProvider
         if (provider == WebSearchProvider.NONE) return false
@@ -141,5 +153,8 @@ class AppPrefs(context: Context) {
         private const val KEY_SEARCH_CX = "search_cx"
         private const val KEY_TTS_RATE = "tts_rate"
         private const val KEY_TTS_VOICE = "tts_voice"
+        private const val KEY_VOICE_ENABLED = "voice_enabled"
+        private const val KEY_AUTO_SPEAK = "auto_speak_enabled"
+        private const val KEY_VOICE_GENDER = "voice_gender"
     }
 }

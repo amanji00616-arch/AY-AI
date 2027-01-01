@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.AiPersonalityEngine
 import com.example.core.AssistantLanguage
@@ -8,11 +9,21 @@ import com.example.core.AssistantMode
 import com.example.core.AssistantTone
 import com.example.core.AyIdentityHelper
 import com.example.core.MathFormatter
+import com.example.core.OfflineCalculator
 import com.example.core.PersonalityStyle
 import com.example.core.ResponseLength
 import com.example.core.UserMood
+import com.example.data.local.AyDatabase
+import com.example.data.local.NoteEntity
+import com.example.data.local.TaskCategory
+import com.example.data.local.TaskEntity
+import com.example.data.local.TaskPriority
+import com.example.data.voice.SpeechLang
+import com.example.data.voice.VoiceLanguageSegmenter
 import com.example.ui.components.ContentSegment
 import com.example.ui.components.parseMarkdownSegments
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -131,7 +142,7 @@ class ExampleRobolectricTest {
     )
     assertTrue(funPrompt.contains("FUNNY MODE (ON)"))
     assertTrue(funPrompt.contains("EMOJI INTELLIGENCE (ON)"))
-    assertTrue(funPrompt.contains("Study Mode"))
+    assertTrue(funPrompt.contains("Teacher Mode"))
 
     val seriousPrompt = AiPersonalityEngine.buildSystemInstruction(
       language = AssistantLanguage.ENGLISH,
@@ -178,5 +189,132 @@ class ExampleRobolectricTest {
     assertTrue(email?.content?.contains("Leave Request") == true)
     val code = segments.filterIsInstance<ContentSegment.CodeBlock>().firstOrNull()
     assertEquals("python", code?.language)
+  }
+
+  @Test
+  fun `voice language segmenter splits hindi english and hinglish without translating`() {
+    val mixed = VoiceLanguageSegmenter.segment("भाई, आपका AI Assistant अब Ready है!")
+    assertEquals(5, mixed.size)
+    assertEquals(SpeechLang.HINDI, mixed[0].lang)
+    assertEquals("भाई, आपका", mixed[0].text)
+    assertEquals(SpeechLang.ENGLISH, mixed[1].lang)
+    assertEquals("AI Assistant", mixed[1].text)
+    assertEquals(SpeechLang.HINDI, mixed[2].lang)
+    assertEquals("अब", mixed[2].text)
+    assertEquals(SpeechLang.ENGLISH, mixed[3].lang)
+    assertEquals("Ready", mixed[3].text)
+    assertEquals(SpeechLang.HINDI, mixed[4].lang)
+    assertEquals("है!", mixed[4].text)
+
+    val pureHindi = VoiceLanguageSegmenter.segment("नमस्ते! आज हम विज्ञान पढ़ेंगे।")
+    assertTrue(pureHindi.all { it.lang == SpeechLang.HINDI })
+
+    val pureEnglish = VoiceLanguageSegmenter.segment("Kotlin coroutines make asynchronous code clean and readable.")
+    assertTrue(pureEnglish.all { it.lang == SpeechLang.ENGLISH })
+
+    val romanHinglish = VoiceLanguageSegmenter.segment("Bhai yeh topic bahut easy hai aur maza aa gaya")
+    assertTrue(romanHinglish.isNotEmpty())
+    assertEquals(SpeechLang.HINDI, romanHinglish.first().lang)
+
+    val cleaned = VoiceLanguageSegmenter.cleanTextForSpeech("Hello 😂 **world** ```kotlin\nval x = 1\n``` $\\frac{1}{2}$")
+    assertFalse("Emojis should be stripped for TTS", cleaned.contains("😂"))
+    assertFalse("Markdown stars should be stripped", cleaned.contains("**"))
+    assertTrue("Code block should be summarized cleanly", cleaned.contains("Code block available on screen"))
+  }
+
+  @Test
+  fun `offline calculator evaluates safe expressions and catches errors`() {
+    assertEquals("14", OfflineCalculator.evaluate("2 + 3 × 4").formatted)
+    assertEquals("20", OfflineCalculator.evaluate("(2 + 3) * 4").formatted)
+    assertEquals("5", OfflineCalculator.evaluate("20 ÷ 4").formatted)
+    assertEquals("0.25", OfflineCalculator.evaluate("25%").formatted)
+    assertEquals("8", OfflineCalculator.evaluate("2^3").formatted)
+    assertEquals("4", OfflineCalculator.evaluate("sqrt(16)").formatted)
+    assertEquals("0.5", OfflineCalculator.evaluate("sin(30)").formatted)
+    assertTrue(OfflineCalculator.evaluate("pi").formatted.startsWith("3.14159"))
+
+    val divZero = OfflineCalculator.evaluate("10 / 0")
+    assertFalse(divZero.success)
+    assertEquals("Cannot divide by zero", divZero.error)
+
+    val negSqrt = OfflineCalculator.evaluate("sqrt(-4)")
+    assertFalse(negSqrt.success)
+    assertEquals("Square root of negative number", negSqrt.error)
+  }
+
+  @Test
+  fun `all personality modes generate distinct system instructions`() {
+    val modeChecks = mapOf(
+      AssistantMode.GENERAL to "Smart Chat",
+      AssistantMode.FUNNY to "Funny Mode",
+      AssistantMode.STUDY to "Teacher Mode",
+      AssistantMode.CODING to "Coding Mode",
+      AssistantMode.CREATIVE to "Creative Mode",
+      AssistantMode.PROFESSIONAL to "Professional Mode",
+      AssistantMode.SIMPLE to "Simple Mode"
+    )
+    modeChecks.forEach { (mode, expectedLabel) ->
+      val prompt = AiPersonalityEngine.buildSystemInstruction(
+        language = AssistantLanguage.AUTO,
+        tone = AssistantTone.BALANCED,
+        responseLength = ResponseLength.BALANCED,
+        personalityStyle = PersonalityStyle.FRIENDLY_WITTY,
+        funnyModeEnabled = true,
+        emojiModeEnabled = true,
+        mode = mode,
+        detectedMood = UserMood.CURIOUS
+      )
+      assertTrue("Expected $expectedLabel in prompt for $mode", prompt.contains("ACTIVE MODE: $expectedLabel"))
+    }
+  }
+
+  @Test
+  fun `room v2 persists tasks and notes crud operations`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AyDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val dao = db.ayDao()
+      val taskId = dao.insertTask(
+        TaskEntity(
+          title = "Revise Physics",
+          description = "Newton laws",
+          category = TaskCategory.STUDY.raw,
+          priority = TaskPriority.HIGH.raw,
+          dueAtMillis = System.currentTimeMillis() + 3_600_000L,
+          reminderEnabled = true
+        )
+      )
+      val tasks = dao.observeTasks().first()
+      assertEquals(1, tasks.size)
+      assertEquals("Revise Physics", tasks.first().title)
+
+      dao.updateTask(tasks.first().copy(isCompleted = true))
+      assertTrue(dao.observeTasks().first().first().isCompleted)
+
+      dao.deleteTask(tasks.first().copy(id = taskId))
+      assertTrue(dao.observeTasks().first().isEmpty())
+
+      val noteId = dao.insertNote(
+        NoteEntity(
+          title = "Project Idea",
+          content = "Build offline study planner",
+          category = "Study",
+          isPinned = true
+        )
+      )
+      val notes = dao.observeNotes().first()
+      assertEquals(1, notes.size)
+      assertTrue(notes.first().isPinned)
+
+      dao.updateNote(notes.first().copy(title = "Updated Idea"))
+      assertEquals("Updated Idea", dao.observeNotes().first().first().title)
+
+      dao.deleteNote(notes.first().copy(id = noteId))
+      assertTrue(dao.observeNotes().first().isEmpty())
+    } finally {
+      db.close()
+    }
   }
 }

@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -34,7 +35,9 @@ import com.example.ui.screens.AySplashOverlay
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.FreeAndRoadmapScreen
 import com.example.ui.screens.ImageStudioScreen
+import com.example.ui.screens.LifeManagerScreen
 import com.example.ui.screens.MemoryVaultScreen
+import com.example.ui.screens.PrivacyCenterScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AYAssistantTheme
 import kotlinx.coroutines.launch
@@ -87,6 +90,11 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
     val generatedImages by viewModel.generatedImages.collectAsStateWithLifecycle()
     val imageEditBitmap by viewModel.imageEditBitmap.collectAsStateWithLifecycle()
     val imageEditLabel by viewModel.imageEditLabel.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+    val notes by viewModel.notes.collectAsStateWithLifecycle()
+    val savedFiles by viewModel.savedFiles.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     val activeProvider = remember(providers) {
         providers.firstOrNull { it.isActive } ?: providers.firstOrNull()
@@ -113,6 +121,7 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                     currentDestination = destination,
                     searchQuery = searchQuery,
                     activeProviderLabel = activeProvider?.name ?: "Built-in Gemini",
+                    isOnline = isOnline,
                     onSearchChange = viewModel::updateSearchQuery,
                     onNewChat = {
                         viewModel.startNewChat()
@@ -150,6 +159,7 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                         streamingModelName = streamingModelName,
                         activeWebSources = activeWebSources,
                         activeProvider = activeProvider,
+                        isOnline = isOnline,
                         settings = settings,
                         voiceState = voiceState,
                         showMenuButton = !isExpanded,
@@ -174,6 +184,24 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                         onSaveMemory = viewModel::addMemory,
                         onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
                         onOpenImageStudio = { viewModel.navigateTo(AppDestination.IMAGE_STUDIO) },
+                        onOpenLifeManager = { viewModel.navigateTo(AppDestination.LIFE_MANAGER) },
+                        onToast = viewModel::emitToast
+                    )
+
+                    AppDestination.LIFE_MANAGER -> LifeManagerScreen(
+                        tasks = tasks,
+                        notes = notes,
+                        savedFiles = savedFiles,
+                        isOnline = isOnline,
+                        showMenuButton = !isExpanded,
+                        onOpenMenu = openMenu,
+                        onBack = { viewModel.navigateTo(AppDestination.CHAT) },
+                        onSaveTask = viewModel::saveTask,
+                        onDeleteTask = viewModel::deleteTask,
+                        onSaveNote = viewModel::saveNote,
+                        onDeleteNote = viewModel::deleteNote,
+                        onDeleteFile = viewModel::deleteSavedFile,
+                        onRefreshFiles = viewModel::refreshSavedFiles,
                         onToast = viewModel::emitToast
                     )
 
@@ -217,6 +245,27 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                         onDelete = viewModel::deleteCustomProvider
                     )
 
+                    AppDestination.PRIVACY_CENTER -> PrivacyCenterScreen(
+                        memoryCount = memories.size,
+                        memoryEnabled = settings.memoryEnabled,
+                        conversationCount = conversations.size,
+                        savedKeyCount = providers.count { !it.isBuiltIn && it.encryptedApiKey.isNotBlank() },
+                        savedFileCount = savedFiles.size,
+                        savedFilesBytes = savedFiles.sumOf { it.sizeBytes },
+                        showMenuButton = !isExpanded,
+                        onOpenMenu = openMenu,
+                        onBack = { viewModel.navigateTo(AppDestination.CHAT) },
+                        onOpenMemoryVault = { viewModel.navigateTo(AppDestination.MEMORY) },
+                        onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
+                        onOpenFiles = {
+                            viewModel.refreshSavedFiles()
+                            viewModel.navigateTo(AppDestination.LIFE_MANAGER)
+                        },
+                        onClearChatHistory = viewModel::clearAllHistory,
+                        onClearFileCache = viewModel::clearLocalFileCache,
+                        onEraseAllData = viewModel::clearAllLocalData
+                    )
+
                     AppDestination.SETTINGS -> SettingsScreen(
                         settings = settings,
                         voiceState = voiceState,
@@ -232,6 +281,13 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                         onToggleEmojiMode = viewModel::toggleEmojiMode,
                         onToggleMemory = viewModel::toggleMemoryEnabled,
                         onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
+                        onOpenPrivacyCenter = { viewModel.navigateTo(AppDestination.PRIVACY_CENTER) },
+                        onToggleVoiceEnabled = viewModel::toggleVoiceEnabled,
+                        onToggleAutoSpeak = viewModel::toggleAutoSpeak,
+                        onUpdateVoiceGender = viewModel::updateVoiceGender,
+                        onTestVoice = viewModel::testVoice,
+                        onStopSpeaking = viewModel::stopSpeaking,
+                        onOpenDeviceTtsSettings = { viewModel.voiceManager.openDeviceTtsSettings(context) },
                         onUpdateTtsRate = viewModel::updateTtsRate,
                         onUpdateTtsVoice = viewModel::updateTtsVoice,
                         onSaveWebSearch = viewModel::saveWebSearchConfig,

@@ -188,6 +188,47 @@ object FileAttachmentHelper {
             }
         }
 
+    data class SavedLocalFile(
+        val name: String,
+        val path: String,
+        val folder: String,
+        val sizeBytes: Long,
+        val lastModified: Long,
+        val isImage: Boolean
+    )
+
+    fun listSavedFiles(context: Context): List<SavedLocalFile> {
+        val result = mutableListOf<SavedLocalFile>()
+        listOf("attachments", "generated_images").forEach { folder ->
+            val dir = File(context.filesDir, folder)
+            if (dir.exists() && dir.isDirectory) {
+                dir.listFiles().orEmpty().filter { it.isFile }.forEach { f ->
+                    val ext = f.extension.lowercase()
+                    result.add(
+                        SavedLocalFile(
+                            name = f.name,
+                            path = f.absolutePath,
+                            folder = if (folder == "attachments") "Attachment" else "Generated Image",
+                            sizeBytes = f.length(),
+                            lastModified = f.lastModified(),
+                            isImage = ext in setOf("jpg", "jpeg", "png", "webp")
+                        )
+                    )
+                }
+            }
+        }
+        return result.sortedByDescending { it.lastModified }
+    }
+
+    fun deleteSavedFile(path: String): Boolean {
+        return try {
+            val f = File(path)
+            f.exists() && f.delete()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun clearLocalMediaCache(context: Context) {
         File(context.filesDir, "attachments").deleteRecursively()
         File(context.filesDir, "generated_images").deleteRecursively()

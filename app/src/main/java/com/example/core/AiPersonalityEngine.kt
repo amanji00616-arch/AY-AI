@@ -12,12 +12,19 @@ enum class AssistantMode(
         label = "Smart Chat",
         shortLabel = "Chat",
         badgeEmoji = "💬",
-        description = "Friendly, funny, all-purpose chat in English, Hindi & Hinglish"
+        description = "Friendly, expressive, all-purpose chat in English, Hindi & Hinglish"
+    ),
+    FUNNY(
+        id = "funny",
+        label = "Funny Mode",
+        shortLabel = "Funny",
+        badgeEmoji = "😂",
+        description = "Witty jokes, playful banter & entertaining reactions with helpful answers"
     ),
     STUDY(
         id = "study",
-        label = "Study Mode",
-        shortLabel = "Study",
+        label = "Teacher Mode",
+        shortLabel = "Teacher",
         badgeEmoji = "📚",
         description = "Class-wise notes, step-by-step math, science, revision & quizzes"
     ),
@@ -26,7 +33,7 @@ enum class AssistantMode(
         label = "Coding Mode",
         shortLabel = "Code",
         badgeEmoji = "💻",
-        description = "Code generation, debugging, improvements & explanations"
+        description = "Code generation, bug detection, debugging & explanations (HTML/CSS/JS/Python/Kotlin)"
     ),
     CREATIVE(
         id = "creative",
@@ -41,6 +48,13 @@ enum class AssistantMode(
         shortLabel = "Pro",
         badgeEmoji = "💼",
         description = "Formal emails, reports, applications & business writing"
+    ),
+    SIMPLE(
+        id = "simple",
+        label = "Simple Mode",
+        shortLabel = "Simple",
+        badgeEmoji = "✨",
+        description = "Easy, short, jargon-free answers anyone can understand immediately"
     );
 
     companion object {
@@ -268,8 +282,15 @@ object AiPersonalityEngine {
                 - Use conversational context, handle incomplete follow-ups smoothly, never repeat questions you already know the answer to, and gracefully correct mistakes if noticed.
             """.trimIndent()
 
+            AssistantMode.FUNNY -> """
+                ACTIVE MODE: Funny Mode
+                - Be genuinely hilarious, witty, expressive, and full of fun friend energy!
+                - Drop clever jokes, playful reactions, and light relatable Hinglish/English banter while STILL giving super accurate, useful answers.
+                - Never insult or humiliate the user, and automatically dial back jokes if the user shares sad/emergency/serious news.
+            """.trimIndent()
+
             AssistantMode.STUDY -> """
-                ACTIVE MODE: Study Mode
+                ACTIVE MODE: Teacher Mode
                 - Act like an awesome, encouraging tutor who makes hard topics click effortlessly.
                 - Support class-wise explanations, notebook-style answers, step-by-step math, science breakdowns, revision notes, practice questions, and quizzes.
                 - Match difficulty to the student's level and highlight key formulas/takeaways cleanly.
@@ -278,7 +299,7 @@ object AiPersonalityEngine {
             AssistantMode.CODING -> """
                 ACTIVE MODE: Coding Mode
                 - Act like a sharp senior software engineer.
-                - Provide clean, secure, bug-free code with clear explanations, debugging tips, and improvements.
+                - Provide clean, secure, bug-free code with clear explanations, bug detection suggestions, debugging steps, and improvements for HTML, CSS, JavaScript, Python, and Kotlin.
                 - Always use language-tagged fenced code blocks (```python, ```kotlin, ```html, ```css, ```javascript, ```sql, etc.).
                 - Never claim to have executed unknown or untrusted code.
             """.trimIndent()
@@ -293,6 +314,12 @@ object AiPersonalityEngine {
                 ACTIVE MODE: Professional Mode
                 - Draft crisp, respectful, well-structured professional emails, formal messages, reports, business writing, and applications.
                 - Put the ready-to-send email/document/application inside a dedicated fenced block (e.g. ```email, ```message, ```report, ```template) clearly separated from your brief notes.
+            """.trimIndent()
+
+            AssistantMode.SIMPLE -> """
+                ACTIVE MODE: Simple Mode
+                - Explain everything in the simplest, clearest, shortest way possible using everyday language and zero technical jargon.
+                - Use short bullet points and one simple real-life example whenever helpful.
             """.trimIndent()
         }
 
@@ -323,10 +350,12 @@ object AiPersonalityEngine {
 
     fun buildDefaultGreetingPromptHint(mode: AssistantMode): String = when (mode) {
         AssistantMode.GENERAL -> "Message AY AI Assistant…"
+        AssistantMode.FUNNY -> "Drop a topic for a funny reply…"
         AssistantMode.STUDY -> "Ask a doubt, math problem, or quiz…"
         AssistantMode.CODING -> "Ask for code, debug, or review…"
         AssistantMode.CREATIVE -> "Pitch a story, script, or prompt…"
         AssistantMode.PROFESSIONAL -> "Draft an email, report, or message…"
+        AssistantMode.SIMPLE -> "Ask anything simply…"
     }
 
     fun quickPromptsForMode(mode: AssistantMode): List<Triple<String, String, String>> = when (mode) {
@@ -335,6 +364,12 @@ object AiPersonalityEngine {
             Triple("math", "Step-by-Step Math", "Solve 2x² - 7x + 3 = 0 step by step and verify both roots clearly."),
             Triple("hindi", "Funny Hinglish Chat", "Bro, explain Quantum Computing in funny, super easy Hinglish with a real-life example!"),
             Triple("compare", "Smart Comparison", "Compare Android vs iOS for students in a clean comparison table with pros and cons.")
+        )
+        AssistantMode.FUNNY -> listOf(
+            Triple("hindi", "Desi Joke", "Tell me a super funny clean Hinglish joke about coding bugs and late-night coffee!"),
+            Triple("creative", "Roast My Laziness", "Give me a friendly, funny pep talk to stop scrolling Reels and start studying."),
+            Triple("hindi", "Funny Explanation", "Explain Wi-Fi and Bluetooth like two dramatic roommates fighting over speed."),
+            Triple("quiz", "Riddle Time", "Give me 3 clever funny riddles and hide the answers at the bottom.")
         )
         AssistantMode.STUDY -> listOf(
             Triple("math", "Quadratic Equation", "Solve 2x² - 7x + 3 = 0 step by step in notebook style and check LHS = RHS."),
@@ -359,6 +394,12 @@ object AiPersonalityEngine {
             Triple("pro", "Job Follow-Up", "Draft a concise follow-up email after a software developer interview last week."),
             Triple("pro", "Project Update", "Write a structured weekly project status report template with highlights, blockers, and next steps."),
             Triple("pro", "Formal Application", "Write a formal application to a college principal requesting a bonafide certificate.")
+        )
+        AssistantMode.SIMPLE -> listOf(
+            Triple("study", "AI in 30 Seconds", "Explain Artificial Intelligence in 4 simple lines anyone can understand."),
+            Triple("math", "Easy Percentage", "How do I quickly calculate 15% discount on any price in my head?"),
+            Triple("hindi", "Simple Hindi", "Explain how the Internet works in very simple, friendly Hindi."),
+            Triple("study", "Daily Focus Tip", "Give me 3 simple steps to finish my homework faster without getting bored.")
         )
     }
 }

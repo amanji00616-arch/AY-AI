@@ -11,6 +11,7 @@ import com.example.core.AppThemeMode
 import com.example.core.AssistantLanguage
 import com.example.core.AssistantMode
 import com.example.core.AssistantTone
+import com.example.core.NetworkMonitor
 import com.example.core.PersonalityStyle
 import com.example.core.ResponseLength
 import com.example.core.WebSearchProvider
@@ -26,9 +27,12 @@ import com.example.data.local.MemoryCategory
 import com.example.data.local.MemoryEntity
 import com.example.data.local.MessageEntity
 import com.example.data.local.MessageRole
+import com.example.data.local.NoteEntity
 import com.example.data.local.ProviderType
+import com.example.data.local.TaskEntity
 import com.example.data.local.WebSource
 import com.example.data.repository.AyRepository
+import com.example.data.voice.VoiceGender
 import com.example.data.voice.VoiceManager
 import com.example.data.voice.VoiceUiState
 import kotlinx.coroutines.CancellationException
@@ -49,9 +53,11 @@ import kotlinx.coroutines.launch
 
 enum class AppDestination(val title: String) {
     CHAT("AY AI Assistant"),
+    LIFE_MANAGER("Life Manager & Offline"),
     IMAGE_STUDIO("Image Studio"),
     MEMORY("Memory Vault"),
     API_PROVIDERS("API Management"),
+    PRIVACY_CENTER("Privacy Center"),
     SETTINGS("Settings & Privacy"),
     PLANS("Free & Roadmap")
 }
@@ -79,7 +85,10 @@ data class SettingsSnapshot(
     val webSearchCx: String = "",
     val webSearchReady: Boolean = false,
     val ttsSpeechRate: Float = 1.0f,
-    val ttsVoiceName: String = ""
+    val ttsVoiceName: String = "",
+    val voiceEnabled: Boolean = true,
+    val autoSpeakEnabled: Boolean = false,
+    val voiceGender: VoiceGender = VoiceGender.FEMALE
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -92,6 +101,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AyDatabase.getInstance(application).ayDao()
     private val repository = AyRepository(application, dao, prefs)
     val voiceManager = VoiceManager(application)
+    private val networkMonitor = NetworkMonitor(application)
+    val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
 
     private val _showSplash = MutableStateFlow(true)
     val showSplash: StateFlow<Boolean> = _showSplash.asStateFlow()
@@ -168,12 +179,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val generatedImages: StateFlow<List<GeneratedImageEntity>> = repository.observeGeneratedImages()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val tasks: StateFlow<List<TaskEntity>> = repository.observeTasks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val notes: StateFlow<List<NoteEntity>> = repository.observeNotes()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _savedFiles = MutableStateFlow<List<FileAttachmentHelper.SavedLocalFile>>(emptyList())
+    val savedFiles: StateFlow<List<FileAttachmentHelper.SavedLocalFile>> = _savedFiles.asStateFlow()
+
     private var generationJob: Job? = null
 
     init {
         viewModelScope.launch {
             repository.ensureDefaultProviderSeeded()
-            voiceManager.applyTtsSettings(prefs.ttsSpeechRate, prefs.ttsVoiceName)
+            voiceManager.applyTtsSettings(
+                rate = prefs.ttsSpeechRate,
+                voiceName = prefs.ttsVoiceName,
+                preferredGender = VoiceGender.fromId(prefs.voiceGenderId)
+            )
+            refreshSavedFiles()
         }
     }
 
@@ -415,10 +440,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var webContextBlock = ""
 
         try {
+            val onlineNow = networkMonitor.checkCurrentlyOnline()
+            val directIdentity = if (attachment == null) {
+                com.example.core.AyIdentityHelper.matchDirectIdentityReply(userPrompt, prefs.language)
+            } else null
+
+            if (!onlineNow && directIdentity == null) {
+                repository.insertMessage(
+                    MessageEntity(
+                        conversationId = convId,
+                        role = MessageRole.ASSISTANT.raw,
+                        text = "You're currently **Offline** 📡. Cloud AI models need an internet connection—I won't generate fake answers. You can still browse saved chats, manage **Tasks & Reminders**, write **Notes**, use the **Calculator**, view **Saved Files**, or play local device speech in **Life Manager & Offline**!",
+                        isError = true
+                    )
+                )
+                return
+            }
+
             val provider = repository.getActiveProvider()
             _streamingModelName.value = provider.modelId
 
-            if (prefs.webSearchEnabled) {
+            if (onlineNow && prefs.webSearchEnabled) {
                 if (!prefs.isWebSearchReady()) {
                     emitToast("Web search is ON but no search API key is set. Answering with general knowledge.")
                 } else {
@@ -466,7 +508,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (finalText.isNotBlank()) {
-                repository.insertMessage(
+                val savedMsgId = repository.insertMessage(
                     MessageEntity(
                         conversationId = convId,
                         role = MessageRole.ASSISTANT.raw,
@@ -476,6 +518,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         usedWebSearch = webSources.isNotEmpty()
                     )
                 )
+                if (prefs.voiceEnabled && prefs.autoSpeakEnabled && finalModel != "Error") {
+                    voiceManager.speakMessage(savedMsgId, finalText, prefs.language.speechTag)
+                }
             } else {
                 repository.insertMessage(
                     MessageEntity(
@@ -532,6 +577,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun speakMessage(message: MessageEntity) {
+        if (!prefs.voiceEnabled) {
+            emitToast("Voice output is turned OFF in Settings.")
+            return
+        }
         val currentState = voiceManager.state.value
         if (currentState.speakingMessageId == message.id) {
             when (currentState.ttsStatus) {
@@ -545,18 +594,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun testVoice() {
+        if (!prefs.voiceEnabled) {
+            emitToast("Turn Voice Output ON first to test.")
+            return
+        }
+        voiceManager.speakTestSample(prefs.language.speechTag)
+    }
+
     fun stopSpeaking() = voiceManager.stopSpeaking()
 
     fun updateTtsRate(rate: Float) {
         prefs.ttsSpeechRate = rate
-        voiceManager.applyTtsSettings(rate, prefs.ttsVoiceName)
+        voiceManager.applyTtsSettings(rate, prefs.ttsVoiceName, VoiceGender.fromId(prefs.voiceGenderId))
         refreshSettings()
     }
 
     fun updateTtsVoice(voiceName: String) {
         prefs.ttsVoiceName = voiceName
-        voiceManager.applyTtsSettings(prefs.ttsSpeechRate, voiceName)
+        voiceManager.applyTtsSettings(prefs.ttsSpeechRate, voiceName, VoiceGender.fromId(prefs.voiceGenderId))
         refreshSettings()
+    }
+
+    fun updateVoiceGender(gender: VoiceGender) {
+        prefs.voiceGenderId = gender.id
+        // Clear manual voice override so gender preference actually selects the best matching voice
+        prefs.ttsVoiceName = ""
+        voiceManager.applyTtsSettings(prefs.ttsSpeechRate, "", gender)
+        refreshSettings()
+    }
+
+    fun toggleVoiceEnabled(enabled: Boolean) {
+        prefs.voiceEnabled = enabled
+        if (!enabled) voiceManager.stopSpeaking()
+        refreshSettings()
+    }
+
+    fun toggleAutoSpeak(enabled: Boolean) {
+        prefs.autoSpeakEnabled = enabled
+        refreshSettings()
+    }
+
+    // Tasks & Reminders
+    fun saveTask(task: TaskEntity) {
+        viewModelScope.launch {
+            repository.saveTask(task)
+            emitToast(if (task.reminderEnabled && !task.isCompleted) "Task & reminder saved" else "Task saved")
+        }
+    }
+
+    fun deleteTask(task: TaskEntity) {
+        viewModelScope.launch {
+            repository.deleteTask(task)
+            emitToast("Task deleted")
+        }
+    }
+
+    // Offline Notes
+    fun saveNote(note: NoteEntity) {
+        viewModelScope.launch {
+            repository.saveNote(note)
+            emitToast("Note saved offline")
+        }
+    }
+
+    fun deleteNote(note: NoteEntity) {
+        viewModelScope.launch {
+            repository.deleteNote(note)
+            emitToast("Note deleted")
+        }
+    }
+
+    // Local Files
+    fun refreshSavedFiles() {
+        _savedFiles.value = FileAttachmentHelper.listSavedFiles(getApplication())
+    }
+
+    fun deleteSavedFile(file: FileAttachmentHelper.SavedLocalFile) {
+        val ok = FileAttachmentHelper.deleteSavedFile(file.path)
+        refreshSavedFiles()
+        emitToast(if (ok) "File deleted" else "File not found")
+    }
+
+    fun clearLocalFileCache() {
+        FileAttachmentHelper.clearLocalMediaCache(getApplication())
+        refreshSavedFiles()
+        emitToast("Local attachment & image cache cleared")
     }
 
     // Memory CRUD
@@ -813,7 +936,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         webSearchCx = prefs.webSearchCx,
         webSearchReady = prefs.isWebSearchReady(),
         ttsSpeechRate = prefs.ttsSpeechRate,
-        ttsVoiceName = prefs.ttsVoiceName
+        ttsVoiceName = prefs.ttsVoiceName,
+        voiceEnabled = prefs.voiceEnabled,
+        autoSpeakEnabled = prefs.autoSpeakEnabled,
+        voiceGender = VoiceGender.fromId(prefs.voiceGenderId)
     )
 
     private fun buildConversationTitle(prompt: String, attachmentName: String?): String {
@@ -828,6 +954,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        networkMonitor.release()
         voiceManager.release()
     }
 }

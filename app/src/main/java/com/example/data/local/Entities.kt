@@ -64,6 +64,7 @@ enum class ProviderType(val raw: String, val displayName: String, val defaultBas
 enum class MemoryCategory(val raw: String, val label: String) {
     PREFERENCE("preference", "Preference"),
     PROFILE("profile", "About Me"),
+    PROJECT("project", "Ongoing Project"),
     EDUCATION("education", "Study & Math"),
     CODING("coding", "Coding Style"),
     LANGUAGE("language", "Language");
@@ -71,6 +72,29 @@ enum class MemoryCategory(val raw: String, val label: String) {
     companion object {
         fun fromRaw(raw: String?): MemoryCategory =
             entries.firstOrNull { it.raw == raw } ?: PREFERENCE
+    }
+}
+
+enum class TaskCategory(val raw: String, val label: String) {
+    DAILY("daily", "Daily Plan"),
+    STUDY("study", "Study Plan"),
+    PROJECT("project", "Project"),
+    PERSONAL("personal", "Personal");
+
+    companion object {
+        fun fromRaw(raw: String?): TaskCategory =
+            entries.firstOrNull { it.raw == raw } ?: DAILY
+    }
+}
+
+enum class TaskPriority(val raw: String, val label: String) {
+    LOW("low", "Low"),
+    MEDIUM("medium", "Medium"),
+    HIGH("high", "High");
+
+    companion object {
+        fun fromRaw(raw: String?): TaskPriority =
+            entries.firstOrNull { it.raw == raw } ?: MEDIUM
     }
 }
 
@@ -191,4 +215,28 @@ data class GeneratedImageEntity(
     val modelUsed: String,
     val isEdit: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "tasks")
+data class TaskEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val description: String = "",
+    val category: String = TaskCategory.DAILY.raw,
+    val priority: String = TaskPriority.MEDIUM.raw,
+    val dueAtMillis: Long? = null,
+    val isCompleted: Boolean = false,
+    val reminderEnabled: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "notes")
+data class NoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val content: String,
+    val category: String = "General",
+    val isPinned: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
 )

@@ -66,6 +66,7 @@ import com.example.core.AssistantTone
 import com.example.core.PersonalityStyle
 import com.example.core.ResponseLength
 import com.example.core.WebSearchProvider
+import com.example.data.voice.VoiceGender
 import com.example.data.voice.VoiceUiState
 import com.example.ui.SettingsSnapshot
 import com.example.ui.theme.SuccessMint
@@ -88,6 +89,13 @@ fun SettingsScreen(
     onToggleEmojiMode: (Boolean) -> Unit,
     onToggleMemory: (Boolean) -> Unit,
     onOpenApiProviders: () -> Unit,
+    onOpenPrivacyCenter: () -> Unit,
+    onToggleVoiceEnabled: (Boolean) -> Unit,
+    onToggleAutoSpeak: (Boolean) -> Unit,
+    onUpdateVoiceGender: (VoiceGender) -> Unit,
+    onTestVoice: () -> Unit,
+    onStopSpeaking: () -> Unit,
+    onOpenDeviceTtsSettings: () -> Unit,
     onUpdateTtsRate: (Float) -> Unit,
     onUpdateTtsVoice: (String) -> Unit,
     onSaveWebSearch: (WebSearchProvider, String?, String) -> Unit,
@@ -263,18 +271,116 @@ fun SettingsScreen(
                         )
                     }
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onOpenApiProviders,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Open API & Model Management")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onOpenApiProviders, modifier = Modifier.weight(1f)) {
+                            Text("API Settings")
+                        }
+                        OutlinedButton(onClick = onOpenPrivacyCenter, modifier = Modifier.weight(1f)) {
+                            Text("Privacy Center")
+                        }
                     }
                 }
             }
 
-            // Voice Output Settings
+            // Multilingual Female / Male Voice Output Settings
             item {
-                SettingsCard(title = "Voice Output (Text-to-Speech)") {
+                SettingsCard(title = "Multilingual Voice System (Hindi • English • Hinglish)") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Voice Output (Text-to-Speech)", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Default female voice with smart Hindi/English segment switching for Hinglish",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.voiceEnabled,
+                            onCheckedChange = onToggleVoiceEnabled,
+                            modifier = Modifier.testTag("voice_enabled_switch")
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Auto-Speak AI Responses", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Automatically read replies aloud when generation finishes",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.autoSpeakEnabled,
+                            onCheckedChange = onToggleAutoSpeak,
+                            enabled = settings.voiceEnabled,
+                            modifier = Modifier.testTag("auto_speak_switch")
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("Preferred Voice Gender", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(VoiceGender.entries) { g ->
+                            FilterChip(
+                                selected = settings.voiceGender == g,
+                                onClick = { onUpdateVoiceGender(g) },
+                                label = { Text(g.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Hindi Voice: ${voiceState.activeHindiVoiceSummary}", style = MaterialTheme.typography.labelSmall)
+                            Text("English Voice: ${voiceState.activeEnglishVoiceSummary}", style = MaterialTheme.typography.labelSmall)
+                            if (voiceState.voiceFallbackNotice.isNotBlank()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    voiceState.voiceFallbackNotice,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = WarningAmber
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onTestVoice,
+                            enabled = settings.voiceEnabled && voiceState.ttsReady,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Test Voice")
+                        }
+                        OutlinedButton(
+                            onClick = onStopSpeaking,
+                            modifier = Modifier.weight(0.6f)
+                        ) {
+                            Text("Stop")
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onOpenDeviceTtsSettings,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Download / Manage Device TTS Voices")
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -470,17 +576,19 @@ fun FreeAndRoadmapScreen(
 
     val activeNow = remember {
         listOf(
-            "Funny Mode, Emoji Intelligence & Mood Detection (EN / HI / Hinglish)",
-            "Study, Coding, Creative & Professional AI modes",
+            "6 Personality Modes: Funny, Professional, Teacher, Coding, Creative & Simple (plus Smart Chat)",
+            "Mood Detection & Emoji Intelligence (EN / HI / Hinglish)",
+            "Multilingual Female (default) & Male Voice Engine with Hinglish language segment switching",
+            "Offline Basic Mode & Life Manager: Tasks with Reminders, Notes, Scientific Calculator & Local Files",
+            "Privacy Center with live Android permission status, data counters & one-tap deletion",
             "Clean Unicode math formatting (auto-cleans raw LaTeX)",
             "Smart comparison tables & dedicated copyable cards (emails, prompts, scripts)",
             "Built-in Gemini AI (via Firebase App Check) + BYO API providers",
             "Encrypted local API key storage (Android Keystore AES-GCM)",
-            "Voice input (Hindi/English) & Text-to-Speech with pause/resume",
             "Image understanding (Photo Picker), PDF & code document reading",
             "Syntax-highlighted code blocks with one-tap copy & share",
             "Local conversation history, search, pin, rename, clear history & cross-chat context",
-            "Opt-in Memory Vault with full user review/edit/delete control",
+            "Opt-in Memory Vault with automatic relevant retrieval & edit/delete control",
             "Optional Web Search integration (Tavily, Brave, Google CSE)",
             "Image Studio (requires compatible image model & plan)"
         )

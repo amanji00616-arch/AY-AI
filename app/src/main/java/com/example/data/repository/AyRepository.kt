@@ -9,6 +9,7 @@ import com.example.core.AssistantMode
 import com.example.core.AssistantTone
 import com.example.core.AyIdentityHelper
 import com.example.core.CryptoManager
+import com.example.core.ReminderScheduler
 import com.example.core.ensureFirebaseInitialized
 import com.example.core.lastFirebaseInitError
 import com.example.data.ai.AiStreamEvent
@@ -26,7 +27,9 @@ import com.example.data.local.GeneratedImageEntity
 import com.example.data.local.MemoryCategory
 import com.example.data.local.MemoryEntity
 import com.example.data.local.MessageEntity
+import com.example.data.local.NoteEntity
 import com.example.data.local.ProviderType
+import com.example.data.local.TaskEntity
 import com.example.data.local.WebSource
 import com.example.data.search.WebSearchService
 import kotlinx.coroutines.flow.Flow
@@ -143,6 +146,39 @@ class AyRepository(
         dao.updateMemory(memory.copy(updatedAt = System.currentTimeMillis()))
 
     suspend fun deleteMemory(memory: MemoryEntity) = dao.deleteMemory(memory)
+
+    // Tasks & Reminders
+    fun observeTasks(): Flow<List<TaskEntity>> = dao.observeTasks()
+
+    suspend fun saveTask(task: TaskEntity): Long {
+        val id = dao.insertTask(task.copy(updatedAt = System.currentTimeMillis()))
+        val due = task.dueAtMillis
+        if (task.reminderEnabled && !task.isCompleted && due != null && due > System.currentTimeMillis() + 5_000L) {
+            ReminderScheduler.scheduleReminder(
+                context = context,
+                taskId = id,
+                title = task.title,
+                body = task.description.ifBlank { "Planned in AY AI Assistant" },
+                triggerAtMillis = due
+            )
+        } else {
+            ReminderScheduler.cancelReminder(context, id)
+        }
+        return id
+    }
+
+    suspend fun deleteTask(task: TaskEntity) {
+        ReminderScheduler.cancelReminder(context, task.id)
+        dao.deleteTask(task)
+    }
+
+    // Offline Notes
+    fun observeNotes(): Flow<List<NoteEntity>> = dao.observeNotes()
+
+    suspend fun saveNote(note: NoteEntity): Long =
+        dao.insertNote(note.copy(updatedAt = System.currentTimeMillis()))
+
+    suspend fun deleteNote(note: NoteEntity) = dao.deleteNote(note)
 
     // API Providers
     fun observeProviders(): Flow<List<ApiProviderEntity>> = dao.observeProviders()
@@ -291,7 +327,9 @@ class AyRepository(
             mode = mode,
             detectedMood = detectedMood
         )
-        val memories = if (prefs.memoryEnabled) dao.getEnabledMemories() else emptyList()
+        val memories = if (prefs.memoryEnabled) {
+            retrieveRelevantMemories(userPrompt, dao.getEnabledMemories(), maxItems = 10)
+        } else emptyList()
         val recentTopics = if (prefs.memoryEnabled) {
             dao.getRecentConversations(excludeId = excludeConversationId, limit = 5)
                 .map { it.title.trim() }
@@ -316,6 +354,30 @@ class AyRepository(
                 }
             }
         }
+    }
+
+    private fun retrieveRelevantMemories(
+        prompt: String,
+        allEnabled: List<MemoryEntity>,
+        maxItems: Int
+    ): List<MemoryEntity> {
+        if (allEnabled.size <= maxItems) return allEnabled
+        val tokens = prompt.lowercase()
+            .replace(Regex("[^a-z0-9\\u0900-\\u097F\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 3 }
+            .toSet()
+
+        return allEnabled.sortedByDescending { mem ->
+            val lowerMem = mem.content.lowercase()
+            val keywordHits = tokens.count { it in lowerMem } * 3
+            val categoryBoost = when (MemoryCategory.fromRaw(mem.category)) {
+                MemoryCategory.PROFILE, MemoryCategory.LANGUAGE -> 2
+                MemoryCategory.PROJECT -> 1
+                else -> 0
+            }
+            keywordHits + categoryBoost
+        }.take(maxItems)
     }
 
     // Image Generation
@@ -370,6 +432,8 @@ class AyRepository(
         dao.deleteAllConversations()
         dao.deleteAllMemories()
         dao.deleteAllGeneratedImages()
+        dao.deleteAllTasks()
+        dao.deleteAllNotes()
         dao.deleteAllCustomProviders()
         FileAttachmentHelper.clearLocalMediaCache(context)
         prefs.clearAllSecretsAndSettings()

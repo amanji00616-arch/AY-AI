@@ -31,7 +31,9 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
@@ -141,6 +143,7 @@ fun AySidebarDrawer(
     currentDestination: AppDestination,
     searchQuery: String,
     activeProviderLabel: String,
+    isOnline: Boolean,
     onSearchChange: (String) -> Unit,
     onNewChat: () -> Unit,
     onSelectConversation: (Long) -> Unit,
@@ -194,6 +197,8 @@ fun AySidebarDrawer(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(Modifier.width(6.dp))
+                OnlineStatusPill(isOnline = isOnline)
             }
 
             Spacer(Modifier.height(14.dp))
@@ -332,6 +337,13 @@ fun AySidebarDrawer(
 
             // Module Navigation
             DrawerNavItem(
+                icon = Icons.Outlined.TaskAlt,
+                label = "Life Manager & Offline",
+                selected = currentDestination == AppDestination.LIFE_MANAGER,
+                testTag = "nav_life_manager",
+                onClick = { onNavigate(AppDestination.LIFE_MANAGER) }
+            )
+            DrawerNavItem(
                 icon = Icons.Outlined.AutoAwesome,
                 label = "Image Studio",
                 selected = currentDestination == AppDestination.IMAGE_STUDIO,
@@ -353,8 +365,15 @@ fun AySidebarDrawer(
                 onClick = { onNavigate(AppDestination.API_PROVIDERS) }
             )
             DrawerNavItem(
+                icon = Icons.Outlined.Security,
+                label = "Privacy Center",
+                selected = currentDestination == AppDestination.PRIVACY_CENTER,
+                testTag = "nav_privacy_center",
+                onClick = { onNavigate(AppDestination.PRIVACY_CENTER) }
+            )
+            DrawerNavItem(
                 icon = Icons.Outlined.Settings,
-                label = "Settings & Privacy",
+                label = "Settings & Voice",
                 selected = currentDestination == AppDestination.SETTINGS,
                 testTag = "nav_settings",
                 onClick = { onNavigate(AppDestination.SETTINGS) }
