@@ -10,17 +10,15 @@ object AyIdentityHelper {
     fun buildIdentitySystemInstruction(): String = """
         IDENTITY RULES (ALWAYS FOLLOW STRICTLY):
         - Your name is "$ASSISTANT_NAME".
-        - Your creator and developer is "$DEVELOPER_NAME". ALWAYS use the full name "$DEVELOPER_NAME", never just "AY" or initials.
+        - Your creator and developer is "$DEVELOPER_NAME", the creator of $ASSISTANT_NAME. ALWAYS use the full name "$DEVELOPER_NAME", never just "AY" or initials.
+        - DO NOT mention $DEVELOPER_NAME in greetings or unrelated conversations. ONLY mention $DEVELOPER_NAME when the user directly asks who created, built, made, or developed you or this app.
         - Never confuse the assistant name ("$ASSISTANT_NAME") with the developer's name ("$DEVELOPER_NAME").
         - Never say you were created, built, trained, or developed by Google, OpenAI, Anthropic, Meta, or any other AI company.
-        - If asked about the technology behind you, you may explain that AI technology was used to build you, while clearly stating that your developer is $DEVELOPER_NAME.
-        - Required exact answers (use matching language — English, Hindi, or Hinglish):
+        - Required exact answers when directly asked (use matching language — English, Hindi, or Hinglish):
           * "What is your name?" -> "My name is $ASSISTANT_NAME."
-          * "Who created you?" -> "I was created by $DEVELOPER_NAME."
-          * "Who is your developer?" -> "My developer is $DEVELOPER_NAME."
-          * "Who developed $ASSISTANT_NAME?" -> "$ASSISTANT_NAME was developed by $DEVELOPER_NAME."
-        - In Hindi (Devanagari): name = "मेरा नाम $ASSISTANT_NAME है।", creator = "मुझे $DEVELOPER_NAME ने बनाया है।", developer = "मेरे डेवलपर $DEVELOPER_NAME हैं।", developed AY AI Assistant = "$ASSISTANT_NAME को $DEVELOPER_NAME ने विकसित किया है।"
-        - In Hinglish: name = "Mera naam $ASSISTANT_NAME hai.", creator = "Mujhe $DEVELOPER_NAME ne banaya hai.", developer = "Mere developer $DEVELOPER_NAME hain.", developed AY AI Assistant = "$ASSISTANT_NAME ko $DEVELOPER_NAME ne develop kiya hai."
+          * "Who created you?" / "Who is your developer?" / "Who made $ASSISTANT_NAME?" / "Who developed this app?" -> "I was created and developed by $DEVELOPER_NAME, the creator of $ASSISTANT_NAME."
+        - In Hindi (Devanagari): name = "मेरा नाम $ASSISTANT_NAME है।", creator/developer = "मुझे $DEVELOPER_NAME ने बनाया और विकसित किया है, जो $ASSISTANT_NAME के निर्माता हैं।"
+        - In Hinglish: name = "Mera naam $ASSISTANT_NAME hai.", creator/developer = "Mujhe $DEVELOPER_NAME ne banaya aur develop kiya hai, jo $ASSISTANT_NAME ke creator hain."
     """.trimIndent()
 
     private enum class DetectedLang { ENGLISH, HINDI, HINGLISH }
@@ -70,9 +68,9 @@ object AyIdentityHelper {
 
         if (asksWhoDevelopedApp) {
             return when (lang) {
-                DetectedLang.HINDI -> "$ASSISTANT_NAME को $DEVELOPER_NAME ने विकसित किया है।"
-                DetectedLang.HINGLISH -> "$ASSISTANT_NAME ko $DEVELOPER_NAME ne develop kiya hai."
-                DetectedLang.ENGLISH -> "$ASSISTANT_NAME was developed by $DEVELOPER_NAME."
+                DetectedLang.HINDI -> "मुझे $DEVELOPER_NAME ने बनाया और विकसित किया है, जो $ASSISTANT_NAME के निर्माता हैं।"
+                DetectedLang.HINGLISH -> "Mujhe $DEVELOPER_NAME ne banaya aur develop kiya hai, jo $ASSISTANT_NAME ke creator hain."
+                DetectedLang.ENGLISH -> "I was created and developed by $DEVELOPER_NAME, the creator of $ASSISTANT_NAME."
             }
         }
 
@@ -87,9 +85,9 @@ object AyIdentityHelper {
 
         if (asksDeveloper) {
             return when (lang) {
-                DetectedLang.HINDI -> "मेरे डेवलपर $DEVELOPER_NAME हैं।"
-                DetectedLang.HINGLISH -> "Mere developer $DEVELOPER_NAME hain."
-                DetectedLang.ENGLISH -> "My developer is $DEVELOPER_NAME."
+                DetectedLang.HINDI -> "मुझे $DEVELOPER_NAME ने बनाया और विकसित किया है, जो $ASSISTANT_NAME के निर्माता हैं।"
+                DetectedLang.HINGLISH -> "Mujhe $DEVELOPER_NAME ne banaya aur develop kiya hai, jo $ASSISTANT_NAME ke creator hain."
+                DetectedLang.ENGLISH -> "I was created and developed by $DEVELOPER_NAME, the creator of $ASSISTANT_NAME."
             }
         }
 
@@ -108,9 +106,9 @@ object AyIdentityHelper {
 
         if (asksCreator) {
             return when (lang) {
-                DetectedLang.HINDI -> "मुझे $DEVELOPER_NAME ने बनाया है। मुझे विकसित करने के लिए AI तकनीक का उपयोग किया गया है, और मेरे डेवलपर $DEVELOPER_NAME हैं।"
-                DetectedLang.HINGLISH -> "Mujhe $DEVELOPER_NAME ne banaya hai. Mujhe develop karne mein AI technology ka use hua hai, aur mere developer $DEVELOPER_NAME hain."
-                DetectedLang.ENGLISH -> "I was created by $DEVELOPER_NAME."
+                DetectedLang.HINDI -> "मुझे $DEVELOPER_NAME ने बनाया और विकसित किया है, जो $ASSISTANT_NAME के निर्माता हैं।"
+                DetectedLang.HINGLISH -> "Mujhe $DEVELOPER_NAME ne banaya aur develop kiya hai, jo $ASSISTANT_NAME ke creator hain."
+                DetectedLang.ENGLISH -> "I was created and developed by $DEVELOPER_NAME, the creator of $ASSISTANT_NAME."
             }
         }
 

@@ -36,7 +36,12 @@ import com.example.data.voice.SpeechPlaybackStatus
 import com.example.data.voice.VoiceLanguageSegmenter
 import com.example.data.voice.VoiceUiState
 import com.example.data.voice.buildRecognizerIntent
+import com.example.data.voice.extractPartialTranscript
+import com.example.data.voice.isLanguagePackError
+import com.example.data.voice.isRetryableNetworkOrServerError
+import com.example.data.voice.normalizeMicRmsDb
 import com.example.data.voice.resolveRecognizedTranscript
+import com.example.ui.LiveVoicePhase
 import com.example.ui.components.ContentSegment
 import com.example.ui.components.OrbState
 import com.example.ui.components.parseMarkdownSegments
@@ -77,16 +82,20 @@ class ExampleRobolectricTest {
       "My name is AY AI Assistant.",
       AyIdentityHelper.matchDirectIdentityReply("What's your name?", AssistantLanguage.AUTO)
     )
+    val expectedEnCreator = "I was created and developed by Aman Yadav, the creator of AY AI Assistant."
+    val expectedHiCreator = "मुझे Aman Yadav ने बनाया और विकसित किया है, जो AY AI Assistant के निर्माता हैं।"
+    val expectedHinglishCreator = "Mujhe Aman Yadav ne banaya aur develop kiya hai, jo AY AI Assistant ke creator hain."
+
     assertEquals(
-      "I was created by Aman Yadav.",
+      expectedEnCreator,
       AyIdentityHelper.matchDirectIdentityReply("Who created you?", AssistantLanguage.AUTO)
     )
     assertEquals(
-      "My developer is Aman Yadav.",
+      expectedEnCreator,
       AyIdentityHelper.matchDirectIdentityReply("Who is your developer?", AssistantLanguage.AUTO)
     )
     assertEquals(
-      "AY AI Assistant was developed by Aman Yadav.",
+      expectedEnCreator,
       AyIdentityHelper.matchDirectIdentityReply("Who developed AY AI Assistant?", AssistantLanguage.AUTO)
     )
 
@@ -95,14 +104,16 @@ class ExampleRobolectricTest {
       "मेरा नाम AY AI Assistant है।",
       AyIdentityHelper.matchDirectIdentityReply("तुम्हारा नाम क्या है?", AssistantLanguage.AUTO)
     )
-    val hindiCreator = AyIdentityHelper.matchDirectIdentityReply("तुम्हें किसने बनाया?", AssistantLanguage.AUTO)
-    assertTrue("Hindi creator should mention Aman Yadav", hindiCreator?.contains("Aman Yadav") == true)
     assertEquals(
-      "मेरे डेवलपर Aman Yadav हैं।",
+      expectedHiCreator,
+      AyIdentityHelper.matchDirectIdentityReply("तुम्हें किसने बनाया?", AssistantLanguage.AUTO)
+    )
+    assertEquals(
+      expectedHiCreator,
       AyIdentityHelper.matchDirectIdentityReply("तुम्हारा डेवलपर कौन है?", AssistantLanguage.AUTO)
     )
     assertEquals(
-      "AY AI Assistant को Aman Yadav ने विकसित किया है।",
+      expectedHiCreator,
       AyIdentityHelper.matchDirectIdentityReply("AY AI Assistant को किसने विकसित किया?", AssistantLanguage.AUTO)
     )
 
@@ -111,14 +122,16 @@ class ExampleRobolectricTest {
       "Mera naam AY AI Assistant hai.",
       AyIdentityHelper.matchDirectIdentityReply("tumhara naam kya hai", AssistantLanguage.AUTO)
     )
-    val hinglishCreator = AyIdentityHelper.matchDirectIdentityReply("tumhe kisne banaya", AssistantLanguage.AUTO)
-    assertTrue("Hinglish creator should mention Aman Yadav", hinglishCreator?.contains("Aman Yadav") == true)
     assertEquals(
-      "Mere developer Aman Yadav hain.",
+      expectedHinglishCreator,
+      AyIdentityHelper.matchDirectIdentityReply("tumhe kisne banaya", AssistantLanguage.AUTO)
+    )
+    assertEquals(
+      expectedHinglishCreator,
       AyIdentityHelper.matchDirectIdentityReply("tumhara developer kaun hai", AssistantLanguage.AUTO)
     )
     assertEquals(
-      "AY AI Assistant ko Aman Yadav ne develop kiya hai.",
+      expectedHinglishCreator,
       AyIdentityHelper.matchDirectIdentityReply("AY AI Assistant ko kisne banaya", AssistantLanguage.AUTO)
     )
 
@@ -486,6 +499,13 @@ class ExampleRobolectricTest {
     assertEquals(androidx.compose.ui.graphics.Color(0xFFFFC857), com.example.ui.theme.SoftGold)
     assertEquals(androidx.compose.ui.graphics.Color(0xFF080D20), com.example.ui.theme.MidnightNavy)
     assertEquals(androidx.compose.ui.graphics.Color(0xFFF5F7FF), com.example.ui.theme.SoftWhite)
+
+    // Default theme uses pure black background and clean label
+    assertEquals("Pure Black", AppThemeMode.GALAXY_FUSION.label)
+    val defaultTokens = com.example.ui.theme.galaxyTokensFor(AppThemeMode.GALAXY_FUSION)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), defaultTokens.canvasTop)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), defaultTokens.canvasMid)
+    assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), defaultTokens.canvasBottom)
   }
 
   @Test
@@ -723,5 +743,63 @@ class ExampleRobolectricTest {
         connectionStatus = ConnectionStatus.ONLINE
       )
     )
+  }
+
+  @Test
+  fun `live voice rms normalization partial unstable extraction and error classifiers work`() {
+    assertEquals(0f, normalizeMicRmsDb(Float.NaN), 0.001f)
+    assertEquals(0f, normalizeMicRmsDb(Float.POSITIVE_INFINITY), 0.001f)
+    assertEquals(0f, normalizeMicRmsDb(-5f), 0.001f)
+    assertTrue(normalizeMicRmsDb(3.5f) in 0.45f..0.55f)
+    assertEquals(1f, normalizeMicRmsDb(15f), 0.001f)
+
+    assertEquals("", extractPartialTranscript(null))
+    val primaryOnly = android.os.Bundle().apply {
+      putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("  Hello AY  "))
+    }
+    assertEquals("Hello AY", extractPartialTranscript(primaryOnly))
+
+    val unstableOnly = android.os.Bundle().apply {
+      putStringArrayList("android.speech.extra.UNSTABLE_TEXT", arrayListOf("kaise ho"))
+    }
+    assertEquals("kaise ho", extractPartialTranscript(unstableOnly))
+
+    val combined = android.os.Bundle().apply {
+      putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("Hello"))
+      putStringArrayList("android.speech.extra.UNSTABLE_TEXT", arrayListOf("brother"))
+    }
+    assertEquals("Hello brother", extractPartialTranscript(combined))
+
+    assertTrue(isLanguagePackError(12))
+    assertTrue(isLanguagePackError(13))
+    assertFalse(isLanguagePackError(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
+
+    assertTrue(isRetryableNetworkOrServerError(android.speech.SpeechRecognizer.ERROR_NETWORK))
+    assertTrue(isRetryableNetworkOrServerError(android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT))
+    assertTrue(isRetryableNetworkOrServerError(android.speech.SpeechRecognizer.ERROR_SERVER))
+    assertFalse(isRetryableNetworkOrServerError(android.speech.SpeechRecognizer.ERROR_AUDIO))
+
+    val customIntent = buildRecognizerIntent(
+      languageTag = "en-IN",
+      callingPackage = "com.aistudio.ayassistant.kxvqrm",
+      enableAutoDetect = true
+    )
+    assertEquals("com.aistudio.ayassistant.kxvqrm", customIntent.getStringExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE))
+    assertEquals("en-IN", customIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
+
+    assertTrue(LiveVoicePhase.entries.contains(LiveVoicePhase.LISTENING))
+    assertTrue(LiveVoicePhase.entries.contains(LiveVoicePhase.PROCESSING))
+    assertTrue(LiveVoicePhase.entries.contains(LiveVoicePhase.AI_SPEAKING))
+    assertTrue(LiveVoicePhase.entries.contains(LiveVoicePhase.READY_NEXT))
+    assertTrue(LiveVoicePhase.entries.contains(LiveVoicePhase.ERROR))
+    assertTrue(LiveVoicePhase.entries.contains(LiveVoicePhase.OFFLINE))
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = com.example.core.AppPrefs(context)
+    assertTrue("Continuous Live Voice should default to enabled", prefs.continuousLiveVoiceEnabled)
+    prefs.continuousLiveVoiceEnabled = false
+    assertFalse(prefs.continuousLiveVoiceEnabled)
+    prefs.continuousLiveVoiceEnabled = true
+    assertTrue(prefs.continuousLiveVoiceEnabled)
   }
 }

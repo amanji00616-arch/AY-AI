@@ -114,11 +114,6 @@ fun ProfileHelpAboutScreen(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Developed by Aman Yadav",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
                                     "Offline-capable workspace • Voice • Vision • Study • Code",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -249,7 +244,7 @@ fun ProfileHelpAboutScreen(
                         Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = SuccessMint, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "AY AI Assistant • Created by Aman Yadav",
+                            "AY AI Assistant",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -35,21 +35,11 @@ import androidx.compose.ui.unit.sp
 import com.example.core.ConnectionStatus
 import com.example.data.voice.SpeechPlaybackStatus
 import com.example.data.voice.VoiceUiState
-import com.example.ui.theme.DeepViolet
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ErrorCoral
-import com.example.ui.theme.GalaxyCyan
-import com.example.ui.theme.GalaxyLavender
-import com.example.ui.theme.GalaxyMagenta
-import com.example.ui.theme.GalaxyMint
-import com.example.ui.theme.GalaxyTeal
-import com.example.ui.theme.NeonPink
 import com.example.ui.theme.RoyalPurple
 import com.example.ui.theme.SkyBlue
 import com.example.ui.theme.SoftGold
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 enum class OrbState {
     IDLE,
@@ -63,7 +53,7 @@ enum class OrbState {
 
 /**
  * Single source of truth mapping real app/voice/network states to [OrbState] so the
- * central AY Interactive Orb and every small top Orb stay strictly synchronized.
+ * Home screen central AY Orb and Live Voice Orb stay strictly synchronized.
  */
 fun resolveOrbState(
     isOnline: Boolean,
@@ -81,12 +71,21 @@ fun resolveOrbState(
     else -> OrbState.IDLE
 }
 
+/**
+ * Glossy 3D glass AY Interactive Orb.
+ * - Dark glossy glass sphere with subtle reflections & depth
+ * - Metallic white "AY" letters in the center
+ * - Transparent electric blue & subtle royal purple orbital rings
+ * - No planets, stars, space backgrounds, or sound-wave decorations
+ * - Lightweight animation respecting system reduced-motion setting
+ */
 @Composable
 fun AyAiOrb(
     modifier: Modifier = Modifier,
-    size: Dp = 120.dp,
+    size: Dp = 112.dp,
     state: OrbState = OrbState.IDLE,
-    showMonogram: Boolean = true
+    showMonogram: Boolean = true,
+    micLevel: Float = 0f
 ) {
     val context = LocalContext.current
     val reducedMotion = remember(context) {
@@ -101,389 +100,313 @@ fun AyAiOrb(
         }
     }
 
-    val rotation: Float
-    val pulse: Float
-    val wavePhase: Float
+    val ringAngle: Float
+    val breathe: Float
 
     if (reducedMotion) {
-        rotation = 28f
-        pulse = if (state == OrbState.OFFLINE) 0.98f else 1.0f
-        wavePhase = 0.7f
+        ringAngle = 22f
+        breathe = if (state == OrbState.OFFLINE) 0.96f else 1.0f
     } else {
-        val transition = rememberInfiniteTransition(label = "ay_orb")
+        val transition = rememberInfiniteTransition(label = "ay_3d_orb")
 
-        val cycleDuration = when (state) {
-            OrbState.LISTENING -> 2100
-            OrbState.SPEAKING -> 2400
-            OrbState.THINKING, OrbState.GENERATING -> 2900
-            OrbState.ERROR -> 5200
-            OrbState.OFFLINE -> 11500
-            OrbState.IDLE -> 7600
-        }
-
-        val animRotation by transition.animateFloat(
+        val animatedAngle by transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = cycleDuration, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "orb_rotation"
-        )
-
-        val pulseDuration = when (state) {
-            OrbState.LISTENING -> 600
-            OrbState.SPEAKING -> 700
-            OrbState.THINKING, OrbState.GENERATING -> 920
-            OrbState.ERROR -> 1450
-            OrbState.OFFLINE -> 3800
-            OrbState.IDLE -> 2800
-        }
-
-        val animPulse by transition.animateFloat(
-            initialValue = if (state == OrbState.OFFLINE) 0.96f else 0.93f,
-            targetValue = when (state) {
-                OrbState.LISTENING, OrbState.SPEAKING -> 1.08f
-                OrbState.THINKING, OrbState.GENERATING -> 1.05f
-                OrbState.OFFLINE -> 1.01f
-                else -> 1.035f
-            },
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = pulseDuration, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "orb_pulse"
-        )
-
-        val animWave by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2f * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
                 animation = tween(
-                    durationMillis = if (state == OrbState.OFFLINE) 6400 else 3400,
+                    durationMillis = when (state) {
+                        OrbState.THINKING, OrbState.GENERATING -> 3200
+                        OrbState.LISTENING -> 4800
+                        OrbState.SPEAKING -> 3800
+                        OrbState.ERROR -> 9000
+                        OrbState.OFFLINE -> 18000
+                        OrbState.IDLE -> 11000
+                    },
                     easing = LinearEasing
                 ),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "orb_wave"
+            label = "orb_ring_rotation"
         )
 
-        rotation = animRotation
-        pulse = animPulse
-        wavePhase = animWave
+        val animatedBreathe by transition.animateFloat(
+            initialValue = 0.96f,
+            targetValue = when (state) {
+                OrbState.LISTENING -> 1.05f
+                OrbState.SPEAKING -> 1.04f
+                OrbState.THINKING, OrbState.GENERATING -> 1.02f
+                OrbState.OFFLINE -> 0.98f
+                else -> 1.0f
+            },
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = when (state) {
+                        OrbState.LISTENING -> 950
+                        OrbState.SPEAKING -> 760
+                        OrbState.THINKING, OrbState.GENERATING -> 1200
+                        else -> 2800
+                    },
+                    easing = FastOutSlowInEasing
+                ),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "orb_breathe"
+        )
+
+        ringAngle = animatedAngle
+        breathe = animatedBreathe
     }
 
-    val palette = when (state) {
-        OrbState.ERROR -> OrbPalette(
-            core = Color(0xFFFFB2C2),
-            mid = ErrorCoral,
-            outer = NeonPink,
-            ringA = NeonPink,
-            ringB = SoftGold,
-            ringC = GalaxyMagenta,
-            deep = Color(0xFF280B18),
-            particle = Color(0xFFFFC1CE)
-        )
-        OrbState.OFFLINE -> OrbPalette(
-            core = Color(0xFFB8CADB),
-            mid = Color(0xFF47607E),
-            outer = Color(0xFF223047),
-            ringA = Color(0xFF6483A8),
-            ringB = SoftGold.copy(alpha = 0.65f),
-            ringC = GalaxyCyan.copy(alpha = 0.48f),
-            deep = Color(0xFF0A1020),
-            particle = Color(0xFF9DB5D1)
-        )
-        OrbState.LISTENING -> OrbPalette(
-            core = Color(0xFFE0FFF9),
-            mid = GalaxyTeal,
-            outer = ElectricBlue,
-            ringA = GalaxyMint,
-            ringB = GalaxyCyan,
-            ringC = SkyBlue,
-            deep = Color(0xFF071B2E),
-            particle = GalaxyMint
-        )
-        OrbState.SPEAKING -> OrbPalette(
-            core = Color(0xFFF7FAFF),
-            mid = GalaxyCyan,
-            outer = RoyalPurple,
-            ringA = SkyBlue,
-            ringB = NeonPink,
-            ringC = GalaxyMagenta,
-            deep = Color(0xFF101336),
-            particle = Color(0xFFE6FAFF)
-        )
-        OrbState.THINKING, OrbState.GENERATING -> OrbPalette(
-            core = Color(0xFFEDE8FF),
-            mid = RoyalPurple,
-            outer = DeepViolet,
-            ringA = GalaxyMagenta,
-            ringB = GalaxyCyan,
-            ringC = NeonPink,
-            deep = Color(0xFF120C2B),
-            particle = GalaxyLavender
-        )
-        OrbState.IDLE -> OrbPalette(
-            core = Color(0xFFD9F3FF),
-            mid = ElectricBlue,
-            outer = RoyalPurple,
-            ringA = GalaxyCyan,
-            ringB = NeonPink,
-            ringC = GalaxyMagenta,
-            deep = Color(0xFF080D24),
-            particle = SkyBlue
-        )
+    val (primaryGlow, secondaryGlow, rimAccent) = when (state) {
+        OrbState.LISTENING -> Triple(ElectricBlue, SkyBlue, Color(0xFF7AD7FF))
+        OrbState.THINKING, OrbState.GENERATING -> Triple(ElectricBlue, RoyalPurple, Color(0xFFB39DFF))
+        OrbState.SPEAKING -> Triple(SkyBlue, RoyalPurple, Color(0xFF9BE7FF))
+        OrbState.ERROR -> Triple(ErrorCoral, RoyalPurple.copy(alpha = 0.7f), Color(0xFFFF9DB9))
+        OrbState.OFFLINE -> Triple(SoftGold.copy(alpha = 0.5f), Color(0xFF475569), Color(0xFF94A3B8))
+        OrbState.IDLE -> Triple(ElectricBlue, RoyalPurple, SkyBlue.copy(alpha = 0.85f))
     }
 
-    val isTiny = size < 44.dp
-    val particleCount = if (isTiny) 4 else if (size >= 140.dp) 12 else 8
+    val glowAlpha = when (state) {
+        OrbState.LISTENING -> 0.42f
+        OrbState.SPEAKING -> 0.36f
+        OrbState.THINKING, OrbState.GENERATING -> 0.32f
+        OrbState.OFFLINE -> 0.14f
+        else -> 0.24f
+    }
 
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val radius = this.size.minDimension / 2f
-            val center = Offset(this.size.width / 2f, this.size.height / 2f)
-            val sphereRadius = radius * 0.63f * pulse
+            val w = this.size.width
+            val h = this.size.height
+            val center = Offset(w / 2f, h / 2f)
+            val maxR = this.size.minDimension / 2f
+            val safeMic = micLevel.coerceIn(0f, 1f)
+            val micBoost = if (state == OrbState.LISTENING && !reducedMotion) safeMic * 0.085f else 0f
+            val sphereR = maxR * 0.68f * (breathe + micBoost)
 
-            // Outer holographic cosmic bloom
+            // Subtle blue-purple outer aura glow (no stars, no particles, no waves)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        palette.mid.copy(alpha = if (state == OrbState.OFFLINE) 0.22f else 0.44f),
-                        palette.outer.copy(alpha = if (state == OrbState.OFFLINE) 0.12f else 0.26f),
-                        palette.ringB.copy(alpha = if (state == OrbState.OFFLINE) 0.05f else 0.12f),
+                        primaryGlow.copy(alpha = glowAlpha),
+                        secondaryGlow.copy(alpha = glowAlpha * 0.48f),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = radius * 1.03f * pulse
+                    radius = maxR * 0.98f
                 ),
-                radius = radius * 1.03f * pulse,
-                center = center
+                center = center,
+                radius = maxR * 0.98f
             )
 
-            // Ring 1 — Blue / Sky Blue / Cyan tilted holographic ring
-            rotate(degrees = rotation * 0.52f, pivot = center) {
-                drawOval(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            SkyBlue.copy(alpha = if (state == OrbState.OFFLINE) 0.4f else 0.9f),
-                            palette.ringA.copy(alpha = 0.92f),
-                            ElectricBlue.copy(alpha = 0.55f),
-                            palette.ringB.copy(alpha = 0.65f),
-                            Color.Transparent
-                        ),
-                        center = center
-                    ),
-                    topLeft = Offset(center.x - radius * 0.94f, center.y - radius * 0.47f),
-                    size = Size(radius * 1.88f, radius * 0.94f),
-                    style = Stroke(
-                        width = (radius * 0.033f).coerceAtLeast(1.4f),
-                        cap = StrokeCap.Round
-                    )
-                )
-            }
-
-            // Ring 2 — Purple / Magenta / Neon Pink tilted energy ring
-            rotate(degrees = -rotation * 0.36f + 56f, pivot = center) {
-                drawOval(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            palette.ringB.copy(alpha = 0.88f),
-                            palette.ringC.copy(alpha = 0.68f),
-                            RoyalPurple.copy(alpha = 0.55f),
-                            Color.Transparent
-                        ),
-                        center = center
-                    ),
-                    topLeft = Offset(center.x - radius * 0.89f, center.y - radius * 0.43f),
-                    size = Size(radius * 1.78f, radius * 0.86f),
-                    style = Stroke(
-                        width = (radius * 0.026f).coerceAtLeast(1.1f),
-                        cap = StrokeCap.Round
-                    )
-                )
-            }
-
-            // Ring 3 — Counter-rotating outer holographic ring on medium/large orbs
-            if (!isTiny) {
-                rotate(degrees = rotation * 0.24f + 122f, pivot = center) {
-                    drawOval(
-                        brush = Brush.sweepGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                palette.ringC.copy(alpha = 0.68f),
-                                palette.ringA.copy(alpha = 0.48f),
-                                palette.ringB.copy(alpha = 0.42f),
-                                Color.Transparent
-                            ),
-                            center = center
-                        ),
-                        topLeft = Offset(center.x - radius * 0.96f, center.y - radius * 0.61f),
-                        size = Size(radius * 1.92f, radius * 1.22f),
-                        style = Stroke(
-                            width = (radius * 0.017f).coerceAtLeast(1.0f),
-                            cap = StrokeCap.Round
-                        )
-                    )
-                }
-            }
-
-            // Lightweight orbiting glowing particles
-            for (i in 0 until particleCount) {
-                val baseAngle = (i.toFloat() / particleCount) * (2f * PI.toFloat())
-                val direction = if (i % 2 == 0) 1f else -0.78f
-                val angle = baseAngle + wavePhase * direction
-                val orbitRx = radius * (0.76f + (i % 3) * 0.085f)
-                val orbitRy = radius * (0.58f + (i % 2) * 0.19f)
-                val px = center.x + orbitRx * cos(angle)
-                val py = center.y + orbitRy * sin(angle)
-                val twinkle = 0.45f + 0.55f * ((sin(wavePhase * 2f + i * 1.3f) + 1f) / 2f)
-                val dotColor = when (i % 3) {
-                    0 -> palette.ringA
-                    1 -> palette.ringB
-                    else -> palette.particle
-                }
-                val dotRadius = (radius * (0.018f + (i % 2) * 0.012f)).coerceAtLeast(1.5f)
-                drawCircle(
-                    color = dotColor.copy(alpha = (if (state == OrbState.OFFLINE) 0.35f else 0.85f) * twinkle),
-                    radius = dotRadius * 2.1f,
-                    center = Offset(px, py)
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = (if (state == OrbState.OFFLINE) 0.45f else 0.95f) * twinkle),
-                    radius = dotRadius * 0.72f,
-                    center = Offset(px, py)
-                )
-            }
-
-            // Core 3D glassmorphic sphere
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.core.copy(alpha = if (state == OrbState.OFFLINE) 0.65f else 0.92f),
-                        palette.mid.copy(alpha = 0.90f),
-                        palette.outer.copy(alpha = 0.93f),
-                        palette.deep
-                    ),
-                    center = Offset(
-                        center.x - sphereRadius * 0.24f * cos(wavePhase),
-                        center.y - sphereRadius * 0.24f * sin(wavePhase)
-                    ),
-                    radius = sphereRadius * 1.44f
-                ),
-                radius = sphereRadius,
-                center = center
-            )
-
-            // Inner cosmic vignette behind chrome "AY" letters for high contrast
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0x99080D20),
-                        Color(0x4A080D20),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = sphereRadius * 0.80f
-                ),
-                radius = sphereRadius * 0.80f,
-                center = center
-            )
-
-            // Plasma arc sweep inside sphere
-            rotate(degrees = rotation, pivot = center) {
+            // Back half of transparent orbital ring 1 (tilted ellipse)
+            val ring1W = sphereR * 2.48f
+            val ring1H = sphereR * 0.92f
+            rotate(degrees = -24f + ringAngle * 0.2f, pivot = center) {
                 drawArc(
-                    brush = Brush.sweepGradient(
+                    brush = Brush.linearGradient(
                         colors = listOf(
-                            Color.Transparent,
-                            palette.ringA.copy(alpha = if (state == OrbState.OFFLINE) 0.28f else 0.70f),
-                            Color.White.copy(alpha = if (state == OrbState.OFFLINE) 0.22f else 0.50f),
-                            palette.ringB.copy(alpha = if (state == OrbState.OFFLINE) 0.22f else 0.60f),
-                            Color.Transparent
+                            primaryGlow.copy(alpha = 0.12f),
+                            secondaryGlow.copy(alpha = 0.48f),
+                            rimAccent.copy(alpha = 0.62f)
                         ),
-                        center = center
+                        start = Offset(center.x - ring1W / 2f, center.y),
+                        end = Offset(center.x + ring1W / 2f, center.y)
                     ),
-                    startAngle = 0f,
-                    sweepAngle = 220f,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
                     useCenter = false,
-                    topLeft = Offset(center.x - sphereRadius * 0.82f, center.y - sphereRadius * 0.82f),
-                    size = Size(sphereRadius * 1.64f, sphereRadius * 1.64f),
-                    style = Stroke(width = (sphereRadius * 0.11f).coerceAtLeast(1.4f), cap = StrokeCap.Round)
+                    topLeft = Offset(center.x - ring1W / 2f, center.y - ring1H / 2f),
+                    size = Size(ring1W, ring1H),
+                    style = Stroke(width = (maxR * 0.028f).coerceAtLeast(1.4.dp.toPx()), cap = StrokeCap.Round)
                 )
             }
 
-            // Metallic rim highlight
+            // Back half of transparent orbital ring 2
+            val ring2W = sphereR * 2.28f
+            val ring2H = sphereR * 0.78f
+            rotate(degrees = 32f - ringAngle * 0.18f, pivot = center) {
+                drawArc(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            secondaryGlow.copy(alpha = 0.55f),
+                            primaryGlow.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.20f)
+                        ),
+                        start = Offset(center.x - ring2W / 2f, center.y),
+                        end = Offset(center.x + ring2W / 2f, center.y)
+                    ),
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - ring2W / 2f, center.y - ring2H / 2f),
+                    size = Size(ring2W, ring2H),
+                    style = Stroke(width = (maxR * 0.022f).coerceAtLeast(1.1.dp.toPx()), cap = StrokeCap.Round)
+                )
+            }
+
+            // Glossy 3D glass sphere body
             drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF1A2548),
+                        Color(0xFF0A0F24),
+                        Color(0xFF04060D)
+                    ),
+                    center = Offset(center.x - sphereR * 0.28f, center.y - sphereR * 0.30f),
+                    radius = sphereR * 1.28f
+                ),
+                center = center,
+                radius = sphereR
+            )
+
+            // Electric blue inner bottom-left bounce light
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        primaryGlow.copy(alpha = if (state == OrbState.OFFLINE) 0.20f else 0.52f),
+                        Color.Transparent
+                    ),
+                    center = Offset(center.x - sphereR * 0.38f, center.y + sphereR * 0.38f),
+                    radius = sphereR * 0.92f
+                ),
+                center = center,
+                radius = sphereR
+            )
+
+            // Subtle royal purple inner bottom-right bounce light
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        secondaryGlow.copy(alpha = if (state == OrbState.OFFLINE) 0.16f else 0.50f),
+                        Color.Transparent
+                    ),
+                    center = Offset(center.x + sphereR * 0.40f, center.y + sphereR * 0.24f),
+                    radius = sphereR * 0.90f
+                ),
+                center = center,
+                radius = sphereR
+            )
+
+            // Glossy glass sphere rim border
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.58f),
+                        primaryGlow.copy(alpha = 0.72f),
+                        secondaryGlow.copy(alpha = 0.72f),
+                        rimAccent.copy(alpha = 0.50f),
+                        Color.White.copy(alpha = 0.58f)
+                    ),
+                    center = center
+                ),
+                center = center,
+                radius = sphereR,
+                style = Stroke(width = (maxR * 0.032f).coerceAtLeast(1.5.dp.toPx()))
+            )
+
+            // Soft specular glass reflection highlight (top-left arc)
+            drawArc(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.86f),
-                        palette.ringA.copy(alpha = 0.66f),
-                        palette.ringB.copy(alpha = 0.62f),
-                        palette.outer.copy(alpha = 0.68f)
+                        Color.White.copy(alpha = 0.48f),
+                        Color.White.copy(alpha = 0.08f),
+                        Color.Transparent
                     ),
-                    start = Offset(center.x - sphereRadius, center.y - sphereRadius),
-                    end = Offset(center.x + sphereRadius, center.y + sphereRadius)
+                    start = Offset(center.x - sphereR * 0.65f, center.y - sphereR * 0.72f),
+                    end = Offset(center.x + sphereR * 0.15f, center.y - sphereR * 0.20f)
                 ),
-                radius = sphereRadius,
-                center = center,
-                style = Stroke(width = (radius * 0.03f).coerceAtLeast(1.1f))
+                startAngle = 200f,
+                sweepAngle = 92f,
+                useCenter = false,
+                topLeft = Offset(center.x - sphereR * 0.80f, center.y - sphereR * 0.80f),
+                size = Size(sphereR * 1.60f, sphereR * 1.60f),
+                style = Stroke(width = (maxR * 0.048f).coerceAtLeast(2.dp.toPx()), cap = StrokeCap.Round)
             )
 
-            // Top-left glass specular glint
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.45f), Color.Transparent),
-                    center = Offset(center.x - sphereRadius * 0.34f, center.y - sphereRadius * 0.34f),
-                    radius = sphereRadius * 0.42f
+            // Glossy curved inner specular sheen oval
+            drawOval(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.24f),
+                        Color.Transparent
+                    ),
+                    startY = center.y - sphereR * 0.86f,
+                    endY = center.y - sphereR * 0.20f
                 ),
-                radius = sphereRadius * 0.42f,
-                center = Offset(center.x - sphereRadius * 0.34f, center.y - sphereRadius * 0.34f)
+                topLeft = Offset(center.x - sphereR * 0.52f, center.y - sphereR * 0.82f),
+                size = Size(sphereR * 1.04f, sphereR * 0.52f)
             )
+
+            // Front half of transparent orbital ring 1 (gives genuine 3D wrap-around depth!)
+            rotate(degrees = -24f + ringAngle * 0.2f, pivot = center) {
+                drawArc(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            primaryGlow.copy(alpha = 0.85f),
+                            Color.White.copy(alpha = 0.55f),
+                            secondaryGlow.copy(alpha = 0.80f)
+                        ),
+                        start = Offset(center.x - ring1W / 2f, center.y),
+                        end = Offset(center.x + ring1W / 2f, center.y)
+                    ),
+                    startAngle = 0f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - ring1W / 2f, center.y - ring1H / 2f),
+                    size = Size(ring1W, ring1H),
+                    style = Stroke(width = (maxR * 0.030f).coerceAtLeast(1.5.dp.toPx()), cap = StrokeCap.Round)
+                )
+            }
+
+            // Front half of transparent orbital ring 2
+            rotate(degrees = 32f - ringAngle * 0.18f, pivot = center) {
+                drawArc(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.35f),
+                            secondaryGlow.copy(alpha = 0.72f),
+                            primaryGlow.copy(alpha = 0.75f)
+                        ),
+                        start = Offset(center.x - ring2W / 2f, center.y),
+                        end = Offset(center.x + ring2W / 2f, center.y)
+                    ),
+                    startAngle = 0f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - ring2W / 2f, center.y - ring2H / 2f),
+                    size = Size(ring2W, ring2H),
+                    style = Stroke(width = (maxR * 0.022f).coerceAtLeast(1.1.dp.toPx()), cap = StrokeCap.Round)
+                )
+            }
         }
 
-        // Exact metallic glowing chrome "AY" letters in center (NEVER "AI")
-        if (showMonogram && size >= 28.dp) {
-            val fontSizeSp = (size.value * 0.27f).coerceIn(9f, 68f).sp
-            val chromeBrush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFFFFFFF),
-                    Color(0xFFDCEBFF),
-                    Color(0xFFA0B8E8),
-                    Color(0xFFFFFFFF),
-                    Color(0xFFC5D8FF)
-                )
-            )
+        // Clean metallic white "AY" letters in center (ONLY on the Interactive Orb, never "AI")
+        if (showMonogram) {
+            val fontSizeSp = (size.value * 0.255f).coerceIn(10f, 54f)
             Text(
                 text = "AY",
                 style = TextStyle(
-                    brush = chromeBrush,
-                    fontSize = fontSizeSp,
+                    fontSize = fontSizeSp.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (size.value * 0.012f).coerceIn(0.4f, 3.2f).sp,
+                    letterSpacing = (fontSizeSp * 0.06f).sp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFFFFFF),
+                            Color(0xFFE6EEFF),
+                            Color(0xFFB5C7FF)
+                        )
+                    ),
                     shadow = Shadow(
-                        color = palette.ringA.copy(alpha = 0.72f),
+                        color = primaryGlow.copy(alpha = 0.80f),
                         offset = Offset(0f, 0f),
-                        blurRadius = (size.value * 0.08f).coerceIn(3f, 18f)
+                        blurRadius = (size.value * 0.12f).coerceIn(4f, 18f)
                     )
-                ),
-                maxLines = 1
+                )
             )
         }
     }
 }
-
-private data class OrbPalette(
-    val core: Color,
-    val mid: Color,
-    val outer: Color,
-    val ringA: Color,
-    val ringB: Color,
-    val ringC: Color,
-    val deep: Color,
-    val particle: Color
-)

@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,39 +27,33 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DashboardCustomize
-import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.StickyNote2
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.TaskAlt
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -78,139 +72,65 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.core.AssistantLanguage
 import com.example.core.ConnectionStatus
-import com.example.core.SmartDailyBrief
 import com.example.data.local.ConversationEntity
-import com.example.data.local.MessageEntity
-import com.example.data.local.NoteEntity
-import com.example.data.local.StudySessionEntity
-import com.example.data.local.TaskEntity
-import com.example.data.local.TaskPriority
-import com.example.data.voice.VoiceGender
-import com.example.data.voice.VoiceUiState
 import com.example.ui.SettingsSnapshot
 import com.example.ui.components.AyAiOrb
 import com.example.ui.components.AyBrandGradientBackground
 import com.example.ui.components.AyBrandLogo
-import com.example.ui.components.GalaxyGradientButton
 import com.example.ui.components.GlassCard
 import com.example.ui.components.OrbState
-import com.example.ui.components.VoiceAssistantControlsPanel
-import com.example.ui.components.orbStatusMeta
-import com.example.ui.theme.DeepViolet
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ErrorCoral
-import com.example.ui.theme.GalaxyCyan
-import com.example.ui.theme.GalaxyMagenta
-import com.example.ui.theme.GalaxyMint
-import com.example.ui.theme.GalaxyTeal
-import com.example.ui.theme.LocalAccentSecondary
-import com.example.ui.theme.LocalGalaxyTokens
-import com.example.ui.theme.NeonPink
 import com.example.ui.theme.RoyalPurple
-import com.example.ui.theme.SkyBlue
-import com.example.ui.theme.SoftGold
 import com.example.ui.theme.SuccessMint
 import com.example.ui.theme.WarningAmber
 
-data class QuickActionItem(
+private data class SimpleStarterOption(
     val id: String,
     val label: String,
-    val subtitle: String,
-    val icon: ImageVector
+    val icon: ImageVector,
+    val prompt: String? = null
 )
 
-private val ALL_QUICK_ACTIONS = listOf(
-    QuickActionItem("new_chat", "New Chat", "Ask anything", Icons.Rounded.AutoAwesome),
-    QuickActionItem("voice", "Voice Mode", "Talk in EN / HI", Icons.Rounded.Mic),
-    QuickActionItem("life", "Life Planner", "Tasks & Study", Icons.Rounded.TaskAlt),
-    QuickActionItem("tools", "Smart Tools", "Calc & Convert", Icons.Rounded.Build),
-    QuickActionItem("files", "File Assistant", "PDF & Docs", Icons.Rounded.FolderOpen),
-    QuickActionItem("focus", "Focus Mode", "Study timer", Icons.Rounded.Timer)
+private val STARTER_OPTIONS = listOf(
+    SimpleStarterOption("voice", "Live Voice", Icons.Rounded.GraphicEq),
+    SimpleStarterOption("study", "Study help", Icons.Rounded.School, "Explain a difficult topic simply with an example."),
+    SimpleStarterOption("write", "Write a message", Icons.Rounded.EditNote, "Help me write a short, polite message."),
+    SimpleStarterOption("tools", "Smart Tools", Icons.Rounded.Build)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeDashboardScreen(
-    settings: SettingsSnapshot,
-    orbState: OrbState,
-    voiceState: VoiceUiState,
-    isGenerating: Boolean,
-    isSearchingWeb: Boolean,
-    streamingText: String,
-    lastUserMessage: MessageEntity?,
-    lastAssistantMessage: MessageEntity?,
+    @Suppress("UNUSED_PARAMETER") settings: SettingsSnapshot,
     connectionStatus: ConnectionStatus,
+    orbState: OrbState,
     conversations: List<ConversationEntity>,
-    tasks: List<TaskEntity>,
-    notes: List<NoteEntity>,
-    studySessions: List<StudySessionEntity>,
     showMenuButton: Boolean,
     onOpenMenu: () -> Unit,
-    onNewChat: () -> Unit,
-    onStartVoiceChat: () -> Unit,
-    onStartVoiceAndSend: () -> Boolean,
-    onFinishVoiceListening: () -> Unit,
-    onExternalSpeechMatches: (List<String>?) -> Unit,
-    onStopAllVoice: () -> Unit,
-    onToggleSpeakLast: () -> Unit,
-    onClearVoiceError: () -> Unit,
-    onUpdateLanguage: (AssistantLanguage) -> Unit,
-    onToggleAutoSpeak: (Boolean) -> Unit,
-    onUpdateVoiceGender: (VoiceGender) -> Unit,
-    onUpdateTtsVoice: (String) -> Unit,
+    onSendMessage: (String) -> Unit,
+    onOpenLiveVoice: () -> Unit,
+    onOpenChat: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenConversation: (Long) -> Unit,
     onOpenLifeManager: () -> Unit,
     onOpenToolsCenter: (Int) -> Unit,
-    onOpenFiles: () -> Unit,
-    onOpenConversation: (Long) -> Unit,
-    onToggleTaskComplete: (TaskEntity) -> Unit,
-    onOpenApiProviders: () -> Unit,
-    onUpdateDashboardPrefs: (Boolean, Boolean, Boolean, Boolean, String) -> Unit,
-    onToast: (String) -> Unit
+    onOpenApiProviders: () -> Unit
 ) {
-    var showCustomize by remember { mutableStateOf(false) }
-    var searchText by remember { mutableStateOf("") }
-    var showVoiceControls by remember { mutableStateOf(true) }
+    var messageInput by remember { mutableStateOf("") }
+    val greeting = "Hello! I'm your AI assistant."
 
-    val brief = remember(settings.userDisplayName, tasks, notes, studySessions) {
-        SmartDailyBrief.build(
-            userName = settings.userDisplayName,
-            tasks = tasks,
-            notes = notes,
-            studySessions = studySessions
-        )
-    }
-
-    val enabledActionIds = remember(settings.dashboardQuickActionIds) {
-        settings.dashboardQuickActionIds
-            .split(",")
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .toSet()
-    }
-    val visibleQuickActions = remember(enabledActionIds) {
-        val picked = ALL_QUICK_ACTIONS.filter { it.id in enabledActionIds }
-        picked.ifEmpty { ALL_QUICK_ACTIONS.take(4) }
-    }
-
-    val q = searchText.trim().lowercase()
-    val filteredConvos = remember(conversations, q) {
-        if (q.isBlank()) conversations.take(4)
-        else conversations.filter { it.title.lowercase().contains(q) }.take(6)
-    }
-    val filteredTasks = remember(tasks, q) {
-        val base = tasks.filter { !it.isCompleted }
-        if (q.isBlank()) base.take(4)
-        else tasks.filter { it.title.lowercase().contains(q) || it.description.lowercase().contains(q) }.take(5)
-    }
-    val filteredNotes = remember(notes, q) {
-        if (q.isBlank()) notes.take(3)
-        else notes.filter { it.title.lowercase().contains(q) || it.content.lowercase().contains(q) }.take(5)
+    val submitMessage = {
+        val text = messageInput.trim()
+        if (text.isNotEmpty()) {
+            messageInput = ""
+            onSendMessage(text)
+        }
     }
 
     AyBrandGradientBackground(modifier = Modifier.fillMaxSize()) {
@@ -226,54 +146,29 @@ fun HomeDashboardScreen(
                                 onClick = onOpenMenu,
                                 modifier = Modifier.testTag("home_menu_button")
                             ) {
-                                Icon(Icons.Rounded.Menu, contentDescription = "Open navigation menu")
+                                Icon(Icons.Rounded.Menu, contentDescription = "More tools and menu")
                             }
                         }
                     },
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            AyBrandLogo(size = 32.dp, cornerRadius = 9.dp)
+                            AyBrandLogo(size = 30.dp, cornerRadius = 9.dp)
                             Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text("AY AI", style = MaterialTheme.typography.titleLarge)
-                                Text(
-                                    "Personal Workspace",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                            Text(
+                                text = "AY AI Assistant",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     },
                     actions = {
-                        // Small live AY Orb right beside ONLINE — always synced to the central Orb
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable { onStartVoiceChat() }
-                                .padding(4.dp)
-                                .semantics { contentDescription = "Open AY Interactive Orb, status ${orbState.name}" }
-                                .testTag("home_top_mini_orb")
-                        ) {
-                            AyAiOrb(
-                                size = 28.dp,
-                                state = orbState,
-                                showMonogram = true
-                            )
-                        }
                         ConnectionStatusPill(
                             status = connectionStatus,
                             modifier = Modifier
-                                .padding(end = 2.dp)
+                                .padding(end = 12.dp)
                                 .clickable { onOpenApiProviders() }
                         )
-                        IconButton(
-                            onClick = { showCustomize = true },
-                            modifier = Modifier.testTag("customize_dashboard_button")
-                        ) {
-                            Icon(Icons.Rounded.DashboardCustomize, contentDescription = "Customize dashboard")
-                        }
                     }
                 )
             }
@@ -282,404 +177,277 @@ fun HomeDashboardScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .imePadding(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Central Futuristic 3D Animated AY Interactive Orb & Live Voice Panel
-                if (q.isBlank()) {
-                    item {
-                        val (orbStatusLabel, orbStatusHint, orbStatusColor) = orbStatusMeta(
-                            orbState = orbState,
-                            isSearchingWeb = isSearchingWeb,
-                            isFinalizingSpeech = voiceState.isFinalizingSpeech,
-                            sttError = voiceState.sttError,
-                            lastAssistantIsError = lastAssistantMessage?.isError == true
-                        )
-                        val isLight = LocalGalaxyTokens.current.isLight
-                        val effectiveStatusTint = if (isLight && (orbStatusColor == SkyBlue || orbStatusColor == GalaxyCyan || orbStatusColor == SoftGold)) {
-                            ElectricBlue
-                        } else orbStatusColor
-
-                        Column(
+                // Simple, calm welcome header
+                item {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .size(120.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenLiveVoice)
+                                .semantics {
+                                    contentDescription = "AY AI Interactive Orb. Tap to open Live Voice mode."
+                                }
+                                .testTag("home_central_ay_orb")
                         ) {
+                            AyAiOrb(
+                                size = 112.dp,
+                                state = orbState,
+                                showMonogram = true
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = greeting,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (connectionStatus == ConnectionStatus.OFFLINE) {
+                                "You are offline. Notes, tasks & calculator still work."
+                            } else {
+                                "How can I help you today?"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                // ONE main chat input box with clear Mic + Send buttons
+                item {
+                    GlassCard(
+                        cornerRadius = 22.dp,
+                        contentPadding = 12.dp,
+                        highlightAccent = true,
+                        modifier = Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = messageInput,
+                            onValueChange = { messageInput = it },
+                            placeholder = {
+                                Text(
+                                    "Ask anything…",
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            },
+                            minLines = 2,
+                            maxLines = 5,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitMessage() }),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_message_input")
+                        )
+
+                        Spacer(Modifier.height(6.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            // Clear Microphone button opening dedicated Live Voice mode
                             Surface(
+                                onClick = onOpenLiveVoice,
                                 shape = CircleShape,
-                                color = effectiveStatusTint.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, effectiveStatusTint.copy(alpha = 0.55f))
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                modifier = Modifier.testTag("home_mic_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(effectiveStatusTint)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = "Open Live Voice",
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = orbStatusLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = effectiveStatusTint
+                                        text = "Voice",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(218.dp)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        showVoiceControls = true
-                                    }
-                                    .semantics { contentDescription = "AY AI Interactive Orb, state $orbStatusLabel. Tap to open voice controls." }
-                                    .testTag("home_central_ay_orb")
-                            ) {
-                                AyAiOrb(
-                                    size = 212.dp,
-                                    state = orbState,
-                                    showMonogram = true
-                                )
-                            }
-                            Text(
-                                text = orbStatusHint,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            TextButton(
-                                onClick = { showVoiceControls = !showVoiceControls },
-                                modifier = Modifier.testTag("toggle_home_voice_controls")
-                            ) {
-                                Text(
-                                    if (showVoiceControls) "Hide Voice Controls" else "Tap Orb / Open Voice Controls",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
 
-                            AnimatedVisibility(visible = showVoiceControls) {
-                                VoiceAssistantControlsPanel(
-                                    orbState = orbState,
-                                    settings = settings,
-                                    voiceState = voiceState,
-                                    isGenerating = isGenerating,
-                                    isSearchingWeb = isSearchingWeb,
-                                    streamingText = streamingText,
-                                    lastUserMessage = lastUserMessage,
-                                    lastAssistantMessage = lastAssistantMessage,
-                                    showExtendedSettings = true,
-                                    onStartVoiceAndSend = onStartVoiceAndSend,
-                                    onFinishVoiceListening = onFinishVoiceListening,
-                                    onExternalSpeechMatches = onExternalSpeechMatches,
-                                    onStopAll = onStopAllVoice,
-                                    onToggleSpeakLast = onToggleSpeakLast,
-                                    onClearError = onClearVoiceError,
-                                    onUpdateLanguage = onUpdateLanguage,
-                                    onToggleAutoSpeak = onToggleAutoSpeak,
-                                    onUpdateVoiceGender = onUpdateVoiceGender,
-                                    onUpdateTtsVoice = onUpdateTtsVoice,
-                                    onOpenChat = onNewChat,
-                                    onToast = onToast
+                            // Obvious Send button
+                            val canSend = messageInput.isNotBlank()
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (canSend) Brush.linearGradient(listOf(ElectricBlue, RoyalPurple))
+                                        else Brush.linearGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            )
+                                        )
+                                    )
+                                    .clickable(enabled = canSend, onClick = submitMessage)
+                                    .testTag("home_send_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Send message",
+                                    tint = if (canSend) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                // Hero Greeting & Smart Daily Brief
+                // Only the 4 most important quick options
                 item {
-                    Column(modifier = Modifier.widthIn(max = 720.dp)) {
-                        Text(
-                            text = brief.greeting,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (connectionStatus == ConnectionStatus.OFFLINE) {
-                                "Offline tools, notes, tasks & local search are ready right now."
-                            } else {
-                                "Ready for chat, voice, study, coding & daily planning."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // Local Smart Search across Chats, Notes & Tasks
-                item {
-                    OutlinedTextField(
-                        value = searchText,
-                        onValueChange = { searchText = it },
-                        placeholder = { Text("Smart search chats, tasks & notes (offline)…") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (searchText.isNotEmpty()) {
-                                IconButton(onClick = { searchText = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f),
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                        ),
+                    LazyRow(
                         modifier = Modifier
-                            .widthIn(max = 720.dp)
-                            .fillMaxWidth()
-                            .testTag("home_smart_search")
-                    )
-                }
-
-                // Smart Daily Brief Card
-                if (settings.dashboardShowBrief && q.isBlank()) {
-                    item {
-                        GlassCard(
-                            highlightAccent = true,
-                            modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .fillMaxWidth()
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                AyAiOrb(size = 44.dp, state = orbState, showMonogram = true)
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "SMART DAILY BRIEF",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        brief.headline,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                            if (brief.highlights.isNotEmpty()) {
-                                Spacer(Modifier.height(10.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(brief.highlights) { h ->
-                                        val isHigh = h.contains("high priority", ignoreCase = true)
-                                        val isStudy = h.contains("study", ignoreCase = true)
-                                        val isPinned = h.contains("pinned", ignoreCase = true)
-                                        val pillAccent = when {
-                                            isHigh -> SoftGold
-                                            isStudy -> SkyBlue
-                                            isPinned -> GalaxyTeal
-                                            else -> MaterialTheme.colorScheme.primary
-                                        }
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = pillAccent.copy(alpha = if (LocalGalaxyTokens.current.isLight) 0.16f else 0.18f),
-                                            border = BorderStroke(0.8.dp, pillAccent.copy(alpha = 0.45f))
-                                        ) {
-                                            Text(
-                                                h,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (LocalGalaxyTokens.current.isLight) MaterialTheme.colorScheme.onSurface else pillAccent,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                            )
-                                        }
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                    ) {
+                        items(STARTER_OPTIONS, key = { it.id }) { option ->
+                            Surface(
+                                onClick = {
+                                    when (option.id) {
+                                        "voice" -> onOpenLiveVoice()
+                                        "tools" -> onOpenToolsCenter(0)
+                                        else -> option.prompt?.let { onSendMessage(it) } ?: onOpenChat()
                                     }
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
-                                GalaxyGradientButton(
-                                    onClick = onNewChat,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("home_new_chat_button")
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Start Chat", style = MaterialTheme.typography.labelLarge)
-                                }
-                                TextButton(onClick = { onOpenToolsCenter(2) }) {
                                     Icon(
-                                        Icons.Rounded.Timer,
+                                        imageVector = option.icon,
                                         contentDescription = null,
-                                        tint = NeonPink,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(16.dp)
                                     )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Focus")
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                // Customizable Quick Actions Grid
-                if (q.isBlank()) {
-                    item {
-                        Column(
-                            modifier = Modifier.widthIn(max = 720.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                // Recent chats (clean & calm, max 3 items)
+                item {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                "QUICK ACTIONS",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 4.dp)
+                                text = "Recent Chats",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            visibleQuickActions.chunked(2).forEach { pair ->
+                            if (conversations.isNotEmpty()) {
+                                TextButton(onClick = onOpenHistory) {
+                                    Text("See all")
+                                }
+                            }
+                        }
+
+                        if (conversations.isEmpty()) {
+                            GlassCard(
+                                cornerRadius = 16.dp,
+                                contentPadding = 16.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    pair.forEach { item ->
-                                        val (catStart, catEnd) = when (item.id) {
-                                            "new_chat" -> ElectricBlue to SkyBlue
-                                            "voice" -> GalaxyCyan to RoyalPurple
-                                            "life" -> GalaxyTeal to GalaxyMint
-                                            "tools" -> DeepViolet to GalaxyMagenta
-                                            "files" -> SkyBlue to ElectricBlue
-                                            "focus" -> RoyalPurple to NeonPink
-                                            else -> MaterialTheme.colorScheme.primary to LocalAccentSecondary.current
-                                        }
-                                        val isLight = LocalGalaxyTokens.current.isLight
-                                        val iconTint = if (isLight && (catStart == GalaxyCyan || catStart == SkyBlue)) {
-                                            ElectricBlue
-                                        } else {
-                                            catStart
-                                        }
-                                        GlassCard(
-                                            cornerRadius = 18.dp,
-                                            contentPadding = 14.dp,
-                                            accentColorOverride = catStart.copy(alpha = 0.72f),
-                                            onClick = {
-                                                when (item.id) {
-                                                    "new_chat" -> onNewChat()
-                                                    "voice" -> onStartVoiceChat()
-                                                    "life" -> onOpenLifeManager()
-                                                    "tools" -> onOpenToolsCenter(0)
-                                                    "files" -> onOpenFiles()
-                                                    "focus" -> onOpenToolsCenter(2)
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("quick_action_${item.id}")
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(40.dp)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(
-                                                            Brush.linearGradient(
-                                                                listOf(
-                                                                    catStart.copy(alpha = if (isLight) 0.16f else 0.28f),
-                                                                    catEnd.copy(alpha = if (isLight) 0.12f else 0.22f)
-                                                                )
-                                                            )
-                                                        ),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        item.icon,
-                                                        contentDescription = null,
-                                                        tint = iconTint,
-                                                        modifier = Modifier.size(21.dp)
-                                                    )
-                                                }
-                                                Spacer(Modifier.width(10.dp))
-                                                Column {
-                                                    Text(item.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                                    Text(
-                                                        item.subtitle,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    Icon(
+                                        Icons.Rounded.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Text(
+                                        text = "No chats yet. Type anything above to start your first conversation.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
-                        }
-                    }
-                }
-
-                // Today's Tasks Section
-                if (settings.dashboardShowTasks || q.isNotBlank()) {
-                    item {
-                        GlassCard(
-                            modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Today's Tasks", style = MaterialTheme.typography.titleMedium)
-                                TextButton(onClick = onOpenLifeManager) {
-                                    Text("Open Planner")
-                                }
-                            }
-                            if (filteredTasks.isEmpty()) {
-                                Text(
-                                    if (q.isBlank()) "All caught up! Add a daily or study task anytime offline."
-                                    else "No matching tasks.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                filteredTasks.forEach { task ->
-                                    val prio = TaskPriority.fromRaw(task.priority)
+                        } else {
+                            conversations.take(3).forEach { convo ->
+                                GlassCard(
+                                    cornerRadius = 14.dp,
+                                    contentPadding = 14.dp,
+                                    onClick = { onOpenConversation(convo.id) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        IconButton(onClick = { onToggleTaskComplete(task) }) {
-                                            Icon(
-                                                imageVector = if (task.isCompleted) Icons.Rounded.CheckCircle
-                                                else Icons.Rounded.RadioButtonUnchecked,
-                                                contentDescription = "Toggle task",
-                                                tint = if (task.isCompleted) SuccessMint
-                                                else if (prio == TaskPriority.HIGH) WarningAmber
-                                                else MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                task.title,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    textDecoration = if (task.isCompleted) TextDecoration.LineThrough
-                                                    else TextDecoration.None
-                                                ),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                prio.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (prio == TaskPriority.HIGH) WarningAmber
-                                                else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        Icon(
+                                            Icons.Rounded.ChatBubbleOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(
+                                            text = convo.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.ArrowForward,
+                                            contentDescription = "Open chat",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
                                 }
                             }
@@ -687,246 +455,110 @@ fun HomeDashboardScreen(
                     }
                 }
 
-                // Quick Notes Section
-                if (settings.dashboardShowNotes || q.isNotBlank()) {
-                    item {
-                        GlassCard(
-                            modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Quick Notes", style = MaterialTheme.typography.titleMedium)
-                                TextButton(onClick = onOpenLifeManager) {
-                                    Text("View All")
-                                }
-                            }
-                            if (filteredNotes.isEmpty()) {
-                                Text(
-                                    if (q.isBlank()) "Save ideas, study summaries, or AI responses here offline."
-                                    else "No matching notes.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    filteredNotes.forEach { note ->
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable(onClick = onOpenLifeManager)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(10.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    if (note.isPinned) Icons.Rounded.PushPin else Icons.Rounded.StickyNote2,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        note.title.ifBlank { "Quick Note" },
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    if (note.content.isNotBlank()) {
-                                                        Text(
-                                                            note.content,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Recent Conversations Section
-                if (settings.dashboardShowRecent || q.isNotBlank()) {
-                    item {
-                        GlassCard(
-                            modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Recent Conversations", style = MaterialTheme.typography.titleMedium)
-                                TextButton(onClick = onNewChat) {
-                                    Text("New Chat")
-                                }
-                            }
-                            if (filteredConvos.isEmpty()) {
-                                Text(
-                                    if (q.isBlank()) "No conversations yet — tap New Chat to begin!"
-                                    else "No matching conversations.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    filteredConvos.forEach { convo ->
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { onOpenConversation(convo.id) }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.ChatBubbleOutline,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(10.dp))
-                                                Text(
-                                                    convo.title,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                // Subtle single row to keep existing Tasks/Tools accessible without clutter
+                item {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SimpleShortcutButton(
+                            icon = Icons.Rounded.TaskAlt,
+                            label = "Tasks & Notes",
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenLifeManager
+                        )
+                        SimpleShortcutButton(
+                            icon = Icons.Rounded.Build,
+                            label = "Tools & Study",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpenToolsCenter(0) }
+                        )
                     }
                 }
             }
         }
     }
-
-    if (showCustomize) {
-        DashboardCustomizeDialog(
-            settings = settings,
-            onDismiss = { showCustomize = false },
-            onSave = { briefOn, tasksOn, notesOn, recentOn, actionIds ->
-                onUpdateDashboardPrefs(briefOn, tasksOn, notesOn, recentOn, actionIds)
-                showCustomize = false
-            }
-        )
-    }
 }
 
 @Composable
-fun ConnectionStatusPill(status: ConnectionStatus, modifier: Modifier = Modifier) {
-    val (tint, icon) = when (status) {
-        ConnectionStatus.ONLINE -> SuccessMint to Icons.Rounded.Wifi
-        ConnectionStatus.OFFLINE -> WarningAmber to Icons.Rounded.WifiOff
-        ConnectionStatus.CONNECTING -> MaterialTheme.colorScheme.primary to Icons.Rounded.AutoAwesome
-        ConnectionStatus.API_ERROR -> ErrorCoral to Icons.Rounded.WifiOff
-    }
+private fun SimpleShortcutButton(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     Surface(
-        shape = CircleShape,
-        color = tint.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.55f)),
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = status.label, tint = tint, modifier = Modifier.size(12.dp))
-            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
             Text(
-                text = status.label,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = tint
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
 @Composable
-private fun DashboardCustomizeDialog(
-    settings: SettingsSnapshot,
-    onDismiss: () -> Unit,
-    onSave: (Boolean, Boolean, Boolean, Boolean, String) -> Unit
-) {
-    var showBrief by remember { mutableStateOf(settings.dashboardShowBrief) }
-    var showTasks by remember { mutableStateOf(settings.dashboardShowTasks) }
-    var showNotes by remember { mutableStateOf(settings.dashboardShowNotes) }
-    var showRecent by remember { mutableStateOf(settings.dashboardShowRecent) }
-    var selectedIds by remember {
-        mutableStateOf(settings.dashboardQuickActionIds.split(",").filter { it.isNotBlank() }.toSet())
+fun ConnectionStatusPill(status: ConnectionStatus, modifier: Modifier = Modifier) {
+    val (tint, showDot) = when (status) {
+        ConnectionStatus.ONLINE -> SuccessMint to true
+        ConnectionStatus.OFFLINE -> WarningAmber to false
+        ConnectionStatus.CONNECTING -> MaterialTheme.colorScheme.primary to true
+        ConnectionStatus.API_ERROR -> ErrorCoral to false
     }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Customize Home Dashboard") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ToggleRow("Smart Daily Brief", showBrief) { showBrief = it }
-                ToggleRow("Today's Tasks", showTasks) { showTasks = it }
-                ToggleRow("Quick Notes", showNotes) { showNotes = it }
-                ToggleRow("Recent Conversations", showRecent) { showRecent = it }
-                Spacer(Modifier.height(4.dp))
-                Text("Quick Actions", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(ALL_QUICK_ACTIONS) { act ->
-                        val active = act.id in selectedIds
-                        FilterChip(
-                            selected = active,
-                            onClick = {
-                                selectedIds = if (active && selectedIds.size > 2) selectedIds - act.id
-                                else selectedIds + act.id
-                            },
-                            label = { Text(act.label, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                onSave(showBrief, showTasks, showNotes, showRecent, selectedIds.joinToString(","))
-            }) {
-                Text("Save Layout")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        shape = CircleShape,
+        color = tint.copy(alpha = 0.14f),
+        border = BorderStroke(0.8.dp, tint.copy(alpha = 0.4f)),
+        modifier = modifier
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = onChange)
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (showDot) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(tint)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.WifiOff,
+                    contentDescription = status.label,
+                    tint = tint,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Text(
+                text = status.label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = tint
+            )
+        }
     }
 }
 
@@ -946,38 +578,30 @@ fun AyOnboardingOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF040919),
-                            Color(0xFF09142E),
-                            Color(0xFF030714)
-                        )
-                    )
-                )
+                .background(MaterialTheme.colorScheme.background)
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
             GlassCard(
                 highlightAccent = true,
                 contentPadding = 24.dp,
-                modifier = Modifier.widthIn(max = 460.dp)
+                modifier = Modifier.widthIn(max = 420.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    AyBrandLogo(size = 86.dp, showGlow = true)
-                    Spacer(Modifier.height(16.dp))
+                    AyBrandLogo(size = 76.dp, cornerRadius = 22.dp, showGlow = true)
+                    Spacer(Modifier.height(18.dp))
                     Text(
-                        "Welcome to AY AI",
-                        style = MaterialTheme.typography.headlineMedium,
+                        "Welcome to AY AI Assistant",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        "Chat in English, Hindi & Hinglish, organize tasks & study sessions offline, convert units, use multilingual voice, and stay in full control of your API keys and privacy.",
+                        "Chat in English, Hindi, or Hinglish, talk in Live Voice mode, and keep your notes and tasks in one simple place.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -986,7 +610,7 @@ fun AyOnboardingOverlay(
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it },
-                        label = { Text("Your name (optional, stored locally)") },
+                        label = { Text("Your name (optional)") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1000,7 +624,7 @@ fun AyOnboardingOverlay(
                             .height(50.dp)
                             .testTag("onboarding_start_button")
                     ) {
-                        Text("Enter AY AI Workspace")
+                        Text("Get Started")
                     }
                     TextButton(onClick = { onComplete("") }) {
                         Text("Skip for now")

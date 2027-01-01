@@ -50,6 +50,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -63,13 +64,23 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class LiveVoicePhase(val label: String) {
+    READY_NEXT("Ready for next message"),
+    LISTENING("Listening"),
+    PROCESSING("Processing"),
+    AI_SPEAKING("AI Speaking"),
+    ERROR("Connection error"),
+    OFFLINE("Offline")
+}
+
 enum class AppDestination(val title: String) {
-    HOME("Home Dashboard"),
-    VOICE_ORB("AY Voice Orb"),
-    SMART_HUB("Smart Hub & Study"),
-    CHAT("AY AI Assistant"),
-    LIFE_MANAGER("Life Manager & Offline"),
-    TOOLS_CENTER("Smart Tools & Focus"),
+    HOME("Home"),
+    CHAT("Chat"),
+    VOICE_ORB("Live Voice"),
+    HISTORY("History"),
+    SMART_HUB("Study Hub"),
+    LIFE_MANAGER("Tasks & Notes"),
+    TOOLS_CENTER("Smart Tools"),
     IMAGE_STUDIO("Image Studio"),
     MEMORY("Memory Vault"),
     API_PROVIDERS("API Management"),
@@ -119,6 +130,7 @@ data class SettingsSnapshot(
     val ttsVoiceName: String = "",
     val voiceEnabled: Boolean = true,
     val autoSpeakEnabled: Boolean = false,
+    val continuousLiveVoiceEnabled: Boolean = true,
     val voiceGender: VoiceGender = VoiceGender.FEMALE
 )
 
@@ -145,6 +157,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val toolsInitialTab: StateFlow<Int> = _toolsInitialTab.asStateFlow()
 
     private val _lastRequestHadApiError = MutableStateFlow(false)
+
+    // Dedicated continuous Live Voice conversation state
+    private val _liveVoiceActive = MutableStateFlow(false)
+    val liveVoiceActive: StateFlow<Boolean> = _liveVoiceActive.asStateFlow()
+
+    private val _liveVoiceSpeakerOn = MutableStateFlow(true)
+    val liveVoiceSpeakerOn: StateFlow<Boolean> = _liveVoiceSpeakerOn.asStateFlow()
+
+    private val _liveVoiceNotice = MutableStateFlow("")
+    val liveVoiceNotice: StateFlow<String> = _liveVoiceNotice.asStateFlow()
+
+    private val _liveVoicePausedByUser = MutableStateFlow(false)
+    private var relistenJob: Job? = null
+    private var consecutiveSilentTimeouts: Int = 0
+    private var lastTurnWasLiveVoice: Boolean = false
+    private var lastSpokenLiveVoiceMsgId: Long? = null
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -258,12 +286,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OrbState.IDLE)
 
+    val liveVoicePhase: StateFlow<LiveVoicePhase> = combine(
+        isOnline,
+        voiceState,
+        _isGenerating,
+        _isSearchingWeb,
+        _lastRequestHadApiError
+    ) { online, voice, generating, searching, hadApiError ->
+        when {
+            !online -> LiveVoicePhase.OFFLINE
+            voice.isListening -> LiveVoicePhase.LISTENING
+            voice.isFinalizingSpeech || generating || searching -> LiveVoicePhase.PROCESSING
+            voice.ttsStatus == com.example.data.voice.SpeechPlaybackStatus.PLAYING -> LiveVoicePhase.AI_SPEAKING
+            !voice.sttError.isNullOrBlank() || hadApiError -> LiveVoicePhase.ERROR
+            else -> LiveVoicePhase.READY_NEXT
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LiveVoicePhase.READY_NEXT)
+
     private val _savedFiles = MutableStateFlow<List<FileAttachmentHelper.SavedLocalFile>>(emptyList())
     val savedFiles: StateFlow<List<FileAttachmentHelper.SavedLocalFile>> = _savedFiles.asStateFlow()
 
     private var generationJob: Job? = null
 
     init {
+        voiceManager.setOnPlaybackFinishedListener { messageId, completedNaturally ->
+            handleTtsPlaybackFinished(messageId, completedNaturally)
+        }
         viewModelScope.launch {
             repository.ensureDefaultProviderSeeded()
             voiceManager.applyTtsSettings(
@@ -282,6 +330,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun navigateTo(dest: AppDestination) {
+        if (_destination.value == AppDestination.VOICE_ORB && dest != AppDestination.VOICE_ORB) {
+            exitLiveVoiceMode()
+        }
         _destination.value = dest
     }
 
@@ -300,6 +351,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _composerText.value = ""
         _pendingAttachment.value = null
         _destination.value = AppDestination.CHAT
+    }
+
+    fun sendHomePrompt(prompt: String) {
+        val clean = prompt.trim()
+        if (clean.isBlank()) return
+        stopGeneration()
+        voiceManager.stopSpeaking()
+        _activeConversationId.value = null
+        _composerText.value = ""
+        _pendingAttachment.value = null
+        _destination.value = AppDestination.CHAT
+        sendPrompt(clean)
     }
 
     fun openConversation(id: Long) {
@@ -422,7 +485,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Send & Stream AI
-    fun sendPrompt(overridePrompt: String? = null) {
+    fun sendPrompt(overridePrompt: String? = null, fromLiveVoice: Boolean = false) {
         val rawPrompt = (overridePrompt ?: _composerText.value).trim()
         val attachment = if (overridePrompt == null) _pendingAttachment.value else null
         if (rawPrompt.isBlank() && attachment == null) return
@@ -468,7 +531,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 history = historyBeforeSend,
                 userPrompt = effectivePrompt,
                 attachment = attachment,
-                retryUserMsgId = userMsgId
+                retryUserMsgId = userMsgId,
+                fromLiveVoice = fromLiveVoice
             )
         }
     }
@@ -538,8 +602,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         history: List<MessageEntity>,
         userPrompt: String,
         attachment: PreparedAttachment?,
-        @Suppress("UNUSED_PARAMETER") retryUserMsgId: Long
+        @Suppress("UNUSED_PARAMETER") retryUserMsgId: Long,
+        fromLiveVoice: Boolean = false
     ) {
+        lastTurnWasLiveVoice = fromLiveVoice
         _isGenerating.value = true
         _lastRequestHadApiError.value = false
         _streamingText.value = ""
@@ -630,9 +696,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 if (finalModel == "Error") {
                     _lastRequestHadApiError.value = true
-                }
-                if (prefs.voiceEnabled && prefs.autoSpeakEnabled && finalModel != "Error") {
-                    voiceManager.speakMessage(savedMsgId, finalText, prefs.language.speechTag)
+                    if (fromLiveVoice) {
+                        _liveVoiceNotice.value = "Connection error — tap Retry to continue."
+                    }
+                } else {
+                    val shouldSpeakInLiveVoice = fromLiveVoice &&
+                        _liveVoiceActive.value &&
+                        _liveVoiceSpeakerOn.value &&
+                        prefs.voiceEnabled
+                    val shouldAutoSpeakChat = prefs.voiceEnabled && prefs.autoSpeakEnabled
+                    var startedTts = false
+                    if (shouldSpeakInLiveVoice || shouldAutoSpeakChat) {
+                        if (fromLiveVoice) {
+                            lastSpokenLiveVoiceMsgId = savedMsgId
+                        }
+                        startedTts = voiceManager.speakMessage(savedMsgId, finalText, prefs.language.speechTag)
+                    }
+                    // If in continuous Live Voice and speaker is muted or TTS unavailable,
+                    // briefly pause so the user can read the reply, then listen again automatically.
+                    if (fromLiveVoice && !startedTts && _liveVoiceActive.value &&
+                        prefs.continuousLiveVoiceEnabled && !_liveVoicePausedByUser.value
+                    ) {
+                        _liveVoiceNotice.value = "Ready for next message"
+                        scheduleAutoRelisten(delayMs = 1400L)
+                    }
                 }
             } else {
                 _lastRequestHadApiError.value = true
@@ -680,15 +767,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Voice Controls
+    fun enterLiveVoiceMode() {
+        _liveVoiceActive.value = true
+        _liveVoicePausedByUser.value = false
+        _liveVoiceNotice.value = ""
+        consecutiveSilentTimeouts = 0
+        voiceManager.clearSttError()
+    }
+
+    fun exitLiveVoiceMode() {
+        _liveVoiceActive.value = false
+        _liveVoicePausedByUser.value = true
+        _liveVoiceNotice.value = ""
+        lastSpokenLiveVoiceMsgId = null
+        consecutiveSilentTimeouts = 0
+        cancelScheduledRelisten()
+        voiceManager.stopListening()
+        voiceManager.stopSpeaking()
+    }
+
+    fun pauseLiveVoiceOnBackground() {
+        cancelScheduledRelisten()
+        voiceManager.stopListening()
+        voiceManager.stopSpeaking()
+        if (_liveVoiceActive.value) {
+            _liveVoicePausedByUser.value = true
+            _liveVoiceNotice.value = "Paused while app is in background. Tap Mic to resume."
+        }
+    }
+
     fun startVoiceInput() {
-        val tag = prefs.language.speechTag
-        voiceManager.startListening(tag) { transcript ->
+        cancelScheduledRelisten()
+        val lang = prefs.language
+        voiceManager.startListening(
+            languageTag = lang.speechTag,
+            enableAutoDetect = lang == AssistantLanguage.AUTO
+        ) { transcript ->
             val current = _composerText.value
             _composerText.value = if (current.isBlank()) transcript else "$current $transcript"
         }
     }
 
     fun stopVoiceInput() {
+        cancelScheduledRelisten()
         voiceManager.stopListening()
     }
 
@@ -697,29 +818,143 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearVoiceError() {
+        _lastRequestHadApiError.value = false
+        _liveVoiceNotice.value = ""
         voiceManager.clearSttError()
     }
 
-    fun startVoiceInputAndSend(): Boolean {
-        val tag = prefs.language.speechTag
-        return voiceManager.startListening(tag) { transcript ->
+    /**
+     * Starts or interrupts into a genuine real-time voice turn. If the AI is currently speaking
+     * or thinking, this performs a clean barge-in interruption and waits briefly for audio
+     * hardware release before reopening the microphone.
+     */
+    fun startVoiceInputAndSend(startDelayMs: Long = 0L): Boolean {
+        cancelScheduledRelisten()
+        _liveVoiceActive.value = true
+        _liveVoicePausedByUser.value = false
+        _liveVoiceNotice.value = ""
+        _lastRequestHadApiError.value = false
+        voiceManager.clearSttError()
+
+        val wasSpeaking = voiceManager.state.value.ttsStatus != com.example.data.voice.SpeechPlaybackStatus.IDLE
+        if (wasSpeaking) {
+            lastSpokenLiveVoiceMsgId = null
+            voiceManager.stopSpeaking()
+        }
+        if (_isGenerating.value) {
+            stopGeneration()
+        }
+
+        val effectiveDelay = if (wasSpeaking && startDelayMs < 220L) 220L else startDelayMs
+        val lang = prefs.language
+        return voiceManager.startListening(
+            languageTag = lang.speechTag,
+            enableAutoDetect = lang == AssistantLanguage.AUTO,
+            startDelayMs = effectiveDelay,
+            onNoSpeech = { _, msg -> handleLiveVoiceNoSpeech(msg) }
+        ) { transcript ->
             val clean = transcript.trim()
             if (clean.isNotBlank()) {
-                sendPrompt(clean)
+                consecutiveSilentTimeouts = 0
+                _liveVoiceNotice.value = ""
+                sendPrompt(clean, fromLiveVoice = true)
             }
         }
+    }
+
+    private fun handleLiveVoiceNoSpeech(message: String) {
+        if (!_liveVoiceActive.value || _liveVoicePausedByUser.value) {
+            _liveVoiceNotice.value = "Ready for next message"
+            return
+        }
+        if (prefs.continuousLiveVoiceEnabled && consecutiveSilentTimeouts < 1 && isOnline.value) {
+            consecutiveSilentTimeouts++
+            _liveVoiceNotice.value = "No speech yet — listening again…"
+            scheduleAutoRelisten(delayMs = 550L)
+        } else {
+            consecutiveSilentTimeouts = 0
+            _liveVoicePausedByUser.value = true
+            _liveVoiceNotice.value = message
+        }
+    }
+
+    private fun handleTtsPlaybackFinished(messageId: Long?, completedNaturally: Boolean) {
+        val wasLiveVoiceReply = messageId != null && messageId == lastSpokenLiveVoiceMsgId
+        if (wasLiveVoiceReply) {
+            lastSpokenLiveVoiceMsgId = null
+        }
+        if (completedNaturally &&
+            wasLiveVoiceReply &&
+            _liveVoiceActive.value &&
+            prefs.continuousLiveVoiceEnabled &&
+            !_liveVoicePausedByUser.value &&
+            !_isGenerating.value &&
+            isOnline.value &&
+            voiceManager.state.value.sttError.isNullOrBlank()
+        ) {
+            _liveVoiceNotice.value = "Ready for next message…"
+            // Echo-guard cooldown prevents capturing trailing speaker output as user input.
+            scheduleAutoRelisten(delayMs = 450L)
+        }
+    }
+
+    private fun scheduleAutoRelisten(delayMs: Long) {
+        cancelScheduledRelisten()
+        relistenJob = viewModelScope.launch {
+            delay(delayMs)
+            if (_liveVoiceActive.value &&
+                !_liveVoicePausedByUser.value &&
+                !_isGenerating.value &&
+                !voiceManager.state.value.isListening &&
+                !voiceManager.state.value.isFinalizingSpeech &&
+                voiceManager.state.value.ttsStatus == com.example.data.voice.SpeechPlaybackStatus.IDLE &&
+                isOnline.value &&
+                _destination.value == AppDestination.VOICE_ORB
+            ) {
+                startVoiceInputAndSend()
+            }
+        }
+    }
+
+    private fun cancelScheduledRelisten() {
+        relistenJob?.cancel()
+        relistenJob = null
+    }
+
+    fun toggleLiveVoiceSpeaker() {
+        val next = !_liveVoiceSpeakerOn.value
+        _liveVoiceSpeakerOn.value = next
+        if (!next) {
+            lastSpokenLiveVoiceMsgId = null
+            voiceManager.stopSpeaking()
+        }
+        emitToast(if (next) "Voice replies ON" else "Voice replies muted")
+    }
+
+    fun toggleContinuousLiveVoice(enabled: Boolean) {
+        prefs.continuousLiveVoiceEnabled = enabled
+        if (!enabled) {
+            cancelScheduledRelisten()
+        }
+        refreshSettings()
     }
 
     fun handleExternalSpeechMatches(matches: List<String>?) {
         voiceManager.handleExternalRecognitionResult(matches) { transcript ->
             val clean = transcript.trim()
             if (clean.isNotBlank()) {
-                sendPrompt(clean)
+                consecutiveSilentTimeouts = 0
+                sendPrompt(clean, fromLiveVoice = _liveVoiceActive.value)
             }
         }
     }
 
     fun stopAllVoiceAndGeneration() {
+        cancelScheduledRelisten()
+        _liveVoicePausedByUser.value = true
+        lastSpokenLiveVoiceMsgId = null
+        consecutiveSilentTimeouts = 0
+        _liveVoiceNotice.value = "Paused — tap Talk to continue."
         voiceManager.stopListening()
         voiceManager.stopSpeaking()
         stopGeneration()
@@ -1118,6 +1353,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateLanguage(lang: AssistantLanguage) {
         prefs.language = lang
         refreshSettings()
+        // Immediately apply language switch if actively listening in Live Voice
+        if (_liveVoiceActive.value && voiceManager.state.value.isListening) {
+            voiceManager.stopListening()
+            startVoiceInputAndSend(startDelayMs = 200L)
+        }
     }
 
     fun updateTone(tone: AssistantTone) {
@@ -1298,6 +1538,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ttsVoiceName = prefs.ttsVoiceName,
         voiceEnabled = prefs.voiceEnabled,
         autoSpeakEnabled = prefs.autoSpeakEnabled,
+        continuousLiveVoiceEnabled = prefs.continuousLiveVoiceEnabled,
         voiceGender = VoiceGender.fromId(prefs.voiceGenderId)
     )
 
@@ -1313,6 +1554,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        cancelScheduledRelisten()
         networkMonitor.release()
         voiceManager.release()
     }

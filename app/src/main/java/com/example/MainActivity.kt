@@ -6,14 +6,45 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,32 +53,53 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.configureAppCheck
+import com.example.data.local.MessageRole
 import com.example.ui.AppDestination
 import com.example.ui.MainViewModel
+import com.example.ui.components.AyBrandLogo
 import com.example.ui.screens.ApiProvidersScreen
 import com.example.ui.screens.AyOnboardingOverlay
 import com.example.ui.screens.AySidebarDrawer
 import com.example.ui.screens.AySplashOverlay
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.FreeAndRoadmapScreen
+import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.ImageStudioScreen
 import com.example.ui.screens.LifeManagerScreen
 import com.example.ui.screens.MemoryVaultScreen
 import com.example.ui.screens.PrivacyCenterScreen
 import com.example.ui.screens.ProfileHelpAboutScreen
-import com.example.data.local.MessageRole
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmartHubScreen
 import com.example.ui.screens.ToolsCenterScreen
 import com.example.ui.screens.VoiceOrbScreen
 import com.example.ui.theme.AYAssistantTheme
 import kotlinx.coroutines.launch
+
+private data class PrimaryNavItem(
+    val destination: AppDestination,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val PRIMARY_NAV_ITEMS = listOf(
+    PrimaryNavItem(AppDestination.HOME, "Home", Icons.Rounded.Home, Icons.Outlined.Home, "bottom_nav_home"),
+    PrimaryNavItem(AppDestination.CHAT, "Chat", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "bottom_nav_chat"),
+    PrimaryNavItem(AppDestination.VOICE_ORB, "Voice", Icons.Rounded.Mic, Icons.Outlined.Mic, "bottom_nav_voice"),
+    PrimaryNavItem(AppDestination.HISTORY, "History", Icons.Rounded.History, Icons.Outlined.History, "bottom_nav_history"),
+    PrimaryNavItem(AppDestination.SETTINGS, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings, "bottom_nav_settings")
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,6 +158,9 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val connectionStatus by viewModel.connectionStatus.collectAsStateWithLifecycle()
     val orbState by viewModel.orbState.collectAsStateWithLifecycle()
+    val liveVoicePhase by viewModel.liveVoicePhase.collectAsStateWithLifecycle()
+    val liveVoiceSpeakerOn by viewModel.liveVoiceSpeakerOn.collectAsStateWithLifecycle()
+    val liveVoiceNotice by viewModel.liveVoiceNotice.collectAsStateWithLifecycle()
     val toolsInitialTab by viewModel.toolsInitialTab.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val notes by viewModel.notes.collectAsStateWithLifecycle()
@@ -127,6 +182,13 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
         }
     }
 
+    val isPrimaryBottomDestination = destination in setOf(
+        AppDestination.HOME,
+        AppDestination.CHAT,
+        AppDestination.HISTORY,
+        AppDestination.SETTINGS
+    )
+
     Box(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isExpanded = maxWidth >= 840.dp
@@ -143,11 +205,11 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                     onSearchChange = viewModel::updateSearchQuery,
                     onNewChat = {
                         viewModel.startNewChat()
-                        if (!isExpanded) scope.launch { drawerState.close() }
+                        scope.launch { drawerState.close() }
                     },
                     onSelectConversation = { id ->
                         viewModel.openConversation(id)
-                        if (!isExpanded) scope.launch { drawerState.close() }
+                        scope.launch { drawerState.close() }
                     },
                     onRenameConversation = viewModel::renameConversation,
                     onTogglePin = viewModel::togglePinConversation,
@@ -157,327 +219,400 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                     onClearAllHistory = viewModel::clearAllHistory,
                     onNavigate = { dest ->
                         viewModel.navigateTo(dest)
-                        if (!isExpanded) scope.launch { drawerState.close() }
+                        scope.launch { drawerState.close() }
                     }
                 )
             }
 
-            val screenContent: @Composable () -> Unit = {
-                val openMenu: () -> Unit = {
-                    if (!isExpanded) scope.launch { drawerState.open() }
-                }
-                when (destination) {
-                    AppDestination.HOME -> HomeDashboardScreen(
-                        settings = settings,
-                        orbState = orbState,
-                        voiceState = voiceState,
-                        isGenerating = isGenerating,
-                        isSearchingWeb = isSearchingWeb,
-                        streamingText = streamingText,
-                        lastUserMessage = messages.lastOrNull { it.role == MessageRole.USER.raw },
-                        lastAssistantMessage = messages.lastOrNull { it.role == MessageRole.ASSISTANT.raw },
-                        connectionStatus = connectionStatus,
-                        conversations = conversations,
-                        tasks = tasks,
-                        notes = notes,
-                        studySessions = studySessions,
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onNewChat = viewModel::startNewChat,
-                        onStartVoiceChat = {
-                            viewModel.navigateTo(AppDestination.VOICE_ORB)
-                        },
-                        onStartVoiceAndSend = viewModel::startVoiceInputAndSend,
-                        onFinishVoiceListening = viewModel::finishVoiceListening,
-                        onExternalSpeechMatches = viewModel::handleExternalSpeechMatches,
-                        onStopAllVoice = viewModel::stopAllVoiceAndGeneration,
-                        onToggleSpeakLast = viewModel::toggleSpeakLastAssistantMessage,
-                        onClearVoiceError = viewModel::clearVoiceError,
-                        onUpdateLanguage = viewModel::updateLanguage,
-                        onToggleAutoSpeak = viewModel::toggleAutoSpeak,
-                        onUpdateVoiceGender = viewModel::updateVoiceGender,
-                        onUpdateTtsVoice = viewModel::updateTtsVoice,
-                        onOpenLifeManager = { viewModel.navigateTo(AppDestination.LIFE_MANAGER) },
-                        onOpenToolsCenter = { tab -> viewModel.openToolsCenter(tab) },
-                        onOpenFiles = {
-                            viewModel.refreshSavedFiles()
-                            viewModel.navigateTo(AppDestination.LIFE_MANAGER)
-                        },
-                        onOpenConversation = viewModel::openConversation,
-                        onToggleTaskComplete = { task ->
-                            viewModel.saveTask(task.copy(isCompleted = !task.isCompleted))
-                        },
-                        onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
-                        onUpdateDashboardPrefs = viewModel::updateDashboardPrefs,
-                        onToast = viewModel::emitToast
-                    )
+            val openMenu: () -> Unit = {
+                scope.launch { drawerState.open() }
+            }
 
-                    AppDestination.VOICE_ORB -> VoiceOrbScreen(
-                        orbState = orbState,
-                        settings = settings,
-                        voiceState = voiceState,
-                        isGenerating = isGenerating,
-                        isSearchingWeb = isSearchingWeb,
-                        connectionStatus = connectionStatus,
-                        streamingText = streamingText,
-                        lastUserMessage = messages.lastOrNull { it.role == MessageRole.USER.raw },
-                        lastAssistantMessage = messages.lastOrNull { it.role == MessageRole.ASSISTANT.raw },
-                        activeProviderLabel = activeProvider?.let { "${it.name} • ${it.modelId}" } ?: "Built-in Gemini",
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.HOME) },
-                        onStartVoiceAndSend = viewModel::startVoiceInputAndSend,
-                        onFinishVoiceListening = viewModel::finishVoiceListening,
-                        onExternalSpeechMatches = viewModel::handleExternalSpeechMatches,
-                        onStopAll = viewModel::stopAllVoiceAndGeneration,
-                        onToggleSpeakLast = viewModel::toggleSpeakLastAssistantMessage,
-                        onClearError = viewModel::clearVoiceError,
-                        onUpdateLanguage = viewModel::updateLanguage,
-                        onToggleAutoSpeak = viewModel::toggleAutoSpeak,
-                        onUpdateVoiceGender = viewModel::updateVoiceGender,
-                        onUpdateTtsVoice = viewModel::updateTtsVoice,
-                        onOpenChat = { viewModel.navigateTo(AppDestination.CHAT) },
-                        onToast = viewModel::emitToast
-                    )
+            val screenBody: @Composable (Modifier) -> Unit = { bodyModifier ->
+                Box(modifier = bodyModifier) {
+                    when (destination) {
+                        AppDestination.HOME -> HomeDashboardScreen(
+                            settings = settings,
+                            connectionStatus = connectionStatus,
+                            orbState = orbState,
+                            conversations = conversations,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onSendMessage = viewModel::sendHomePrompt,
+                            onOpenLiveVoice = { viewModel.navigateTo(AppDestination.VOICE_ORB) },
+                            onOpenChat = { viewModel.navigateTo(AppDestination.CHAT) },
+                            onOpenHistory = { viewModel.navigateTo(AppDestination.HISTORY) },
+                            onOpenConversation = viewModel::openConversation,
+                            onOpenLifeManager = { viewModel.navigateTo(AppDestination.LIFE_MANAGER) },
+                            onOpenToolsCenter = { tab -> viewModel.openToolsCenter(tab) },
+                            onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) }
+                        )
 
-                    AppDestination.SMART_HUB -> SmartHubScreen(
-                        settings = settings,
-                        connectionStatus = connectionStatus,
-                        activeProvider = activeProvider,
-                        providersCount = providers.size,
-                        voiceState = voiceState,
-                        conversationCount = conversations.size,
-                        archivedCount = archivedConversations.size,
-                        memoryCount = memories.size,
-                        taskCount = tasks.size,
-                        noteCount = notes.size,
-                        studyCount = studySessions.size,
-                        imageCount = generatedImages.size,
-                        savedFileCount = savedFiles.size,
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.HOME) },
-                        onLaunchPrompt = viewModel::launchHubPrompt,
-                        onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
-                        onOpenPrivacyCenter = { viewModel.navigateTo(AppDestination.PRIVACY_CENTER) }
-                    )
+                        AppDestination.VOICE_ORB -> VoiceOrbScreen(
+                            orbState = orbState,
+                            liveVoicePhase = liveVoicePhase,
+                            liveVoiceSpeakerOn = liveVoiceSpeakerOn,
+                            liveVoiceNotice = liveVoiceNotice,
+                            settings = settings,
+                            voiceState = voiceState,
+                            isGenerating = isGenerating,
+                            isSearchingWeb = isSearchingWeb,
+                            connectionStatus = connectionStatus,
+                            streamingText = streamingText,
+                            lastUserMessage = messages.lastOrNull { it.role == MessageRole.USER.raw },
+                            lastAssistantMessage = messages.lastOrNull { it.role == MessageRole.ASSISTANT.raw },
+                            activeProviderLabel = activeProvider?.let { "${it.name} • ${it.modelId}" } ?: "Built-in Gemini",
+                            showMenuButton = false,
+                            onOpenMenu = openMenu,
+                            onEnterLiveVoice = viewModel::enterLiveVoiceMode,
+                            onExitLiveVoice = viewModel::exitLiveVoiceMode,
+                            onPauseLiveVoiceOnBackground = viewModel::pauseLiveVoiceOnBackground,
+                            onBack = { viewModel.navigateTo(AppDestination.HOME) },
+                            onStartVoiceAndSend = { viewModel.startVoiceInputAndSend() },
+                            onFinishVoiceListening = viewModel::finishVoiceListening,
+                            onExternalSpeechMatches = viewModel::handleExternalSpeechMatches,
+                            onStopAll = viewModel::stopAllVoiceAndGeneration,
+                            onToggleLiveVoiceSpeaker = viewModel::toggleLiveVoiceSpeaker,
+                            onToggleContinuousLiveVoice = viewModel::toggleContinuousLiveVoice,
+                            onToggleSpeakLast = viewModel::toggleSpeakLastAssistantMessage,
+                            onClearError = viewModel::clearVoiceError,
+                            onUpdateLanguage = viewModel::updateLanguage,
+                            onToggleAutoSpeak = viewModel::toggleAutoSpeak,
+                            onUpdateVoiceGender = viewModel::updateVoiceGender,
+                            onUpdateTtsVoice = viewModel::updateTtsVoice,
+                            onOpenChat = { viewModel.navigateTo(AppDestination.CHAT) },
+                            onToast = viewModel::emitToast
+                        )
 
-                    AppDestination.CHAT -> ChatScreen(
-                        recentConversations = conversations,
-                        messages = messages,
-                        composerText = composerText,
-                        pendingAttachment = pendingAttachment,
-                        isLoadingAttachment = isLoadingAttachment,
-                        isGenerating = isGenerating,
-                        isSearchingWeb = isSearchingWeb,
-                        streamingText = streamingText,
-                        streamingModelName = streamingModelName,
-                        activeWebSources = activeWebSources,
-                        activeProvider = activeProvider,
-                        isOnline = isOnline,
-                        connectionStatus = connectionStatus,
-                        settings = settings,
-                        voiceState = voiceState,
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onSelectConversation = viewModel::openConversation,
-                        onSelectMode = viewModel::updateActiveMode,
-                        onComposerChange = viewModel::updateComposerText,
-                        onSend = { viewModel.sendPrompt() },
-                        onSendQuickPrompt = { viewModel.sendPrompt(it) },
-                        onStopGeneration = viewModel::stopGeneration,
-                        onRegenerate = viewModel::regenerateLastResponse,
-                        onContinue = viewModel::continueLastResponse,
-                        onClearChat = viewModel::clearActiveConversation,
-                        onAttachImage = viewModel::attachImage,
-                        onAttachDocument = viewModel::attachDocument,
-                        onClearAttachment = viewModel::clearPendingAttachment,
-                        onToggleWebSearch = viewModel::toggleWebSearch,
-                        onStartVoice = viewModel::startVoiceInput,
-                        onStopVoice = viewModel::finishVoiceListening,
-                        onSpeakMessage = viewModel::speakMessage,
-                        onStopSpeaking = viewModel::stopSpeaking,
-                        onSaveMemory = viewModel::addMemory,
-                        onSaveAsNote = viewModel::saveNoteFromAi,
-                        onSaveAsTask = viewModel::saveTaskFromAi,
-                        onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
-                        onOpenImageStudio = { viewModel.navigateTo(AppDestination.IMAGE_STUDIO) },
-                        onOpenLifeManager = { viewModel.navigateTo(AppDestination.LIFE_MANAGER) },
-                        onOpenVoiceOrb = { viewModel.navigateTo(AppDestination.VOICE_ORB) },
-                        onToast = viewModel::emitToast
-                    )
+                        AppDestination.HISTORY -> HistoryScreen(
+                            conversations = conversations,
+                            archivedConversations = archivedConversations,
+                            searchQuery = searchQuery,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.HOME) },
+                            onSearchChange = viewModel::updateSearchQuery,
+                            onNewChat = viewModel::startNewChat,
+                            onOpenConversation = viewModel::openConversation,
+                            onRenameConversation = viewModel::renameConversation,
+                            onTogglePin = viewModel::togglePinConversation,
+                            onToggleArchive = viewModel::toggleArchiveConversation,
+                            onExportConversation = { id -> viewModel.exportConversation(id, context) },
+                            onDeleteConversation = viewModel::deleteConversation,
+                            onClearAllHistory = viewModel::clearAllHistory
+                        )
 
-                    AppDestination.LIFE_MANAGER -> LifeManagerScreen(
-                        tasks = tasks,
-                        notes = notes,
-                        studySessions = studySessions,
-                        savedFiles = savedFiles,
-                        isOnline = isOnline,
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.HOME) },
-                        onSaveTask = viewModel::saveTask,
-                        onDeleteTask = viewModel::deleteTask,
-                        onSaveNote = viewModel::saveNote,
-                        onDeleteNote = viewModel::deleteNote,
-                        onSaveStudySession = viewModel::saveStudySession,
-                        onDeleteStudySession = viewModel::deleteStudySession,
-                        onDeleteFile = viewModel::deleteSavedFile,
-                        onRefreshFiles = viewModel::refreshSavedFiles,
-                        onToast = viewModel::emitToast
-                    )
+                        AppDestination.SMART_HUB -> SmartHubScreen(
+                            settings = settings,
+                            connectionStatus = connectionStatus,
+                            activeProvider = activeProvider,
+                            providersCount = providers.size,
+                            voiceState = voiceState,
+                            conversationCount = conversations.size,
+                            archivedCount = archivedConversations.size,
+                            memoryCount = memories.size,
+                            taskCount = tasks.size,
+                            noteCount = notes.size,
+                            studyCount = studySessions.size,
+                            imageCount = generatedImages.size,
+                            savedFileCount = savedFiles.size,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.HOME) },
+                            onLaunchPrompt = viewModel::launchHubPrompt,
+                            onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
+                            onOpenPrivacyCenter = { viewModel.navigateTo(AppDestination.PRIVACY_CENTER) }
+                        )
 
-                    AppDestination.TOOLS_CENTER -> ToolsCenterScreen(
-                        initialTab = toolsInitialTab,
-                        connectionStatus = connectionStatus,
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.HOME) },
-                        onOpenLifeManager = { viewModel.navigateTo(AppDestination.LIFE_MANAGER) },
-                        onLaunchAiPrompt = { prompt ->
-                            viewModel.startNewChat()
-                            viewModel.sendPrompt(prompt)
-                        },
-                        onToast = viewModel::emitToast
-                    )
+                        AppDestination.CHAT -> ChatScreen(
+                            recentConversations = conversations,
+                            messages = messages,
+                            composerText = composerText,
+                            pendingAttachment = pendingAttachment,
+                            isLoadingAttachment = isLoadingAttachment,
+                            isGenerating = isGenerating,
+                            isSearchingWeb = isSearchingWeb,
+                            streamingText = streamingText,
+                            streamingModelName = streamingModelName,
+                            activeWebSources = activeWebSources,
+                            activeProvider = activeProvider,
+                            isOnline = isOnline,
+                            connectionStatus = connectionStatus,
+                            settings = settings,
+                            voiceState = voiceState,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onSelectConversation = viewModel::openConversation,
+                            onSelectMode = viewModel::updateActiveMode,
+                            onComposerChange = viewModel::updateComposerText,
+                            onSend = { viewModel.sendPrompt() },
+                            onSendQuickPrompt = { viewModel.sendPrompt(it) },
+                            onStopGeneration = viewModel::stopGeneration,
+                            onRegenerate = viewModel::regenerateLastResponse,
+                            onContinue = viewModel::continueLastResponse,
+                            onClearChat = viewModel::clearActiveConversation,
+                            onAttachImage = viewModel::attachImage,
+                            onAttachDocument = viewModel::attachDocument,
+                            onClearAttachment = viewModel::clearPendingAttachment,
+                            onToggleWebSearch = viewModel::toggleWebSearch,
+                            onStartVoice = viewModel::startVoiceInput,
+                            onStopVoice = viewModel::finishVoiceListening,
+                            onSpeakMessage = viewModel::speakMessage,
+                            onStopSpeaking = viewModel::stopSpeaking,
+                            onSaveMemory = viewModel::addMemory,
+                            onSaveAsNote = viewModel::saveNoteFromAi,
+                            onSaveAsTask = viewModel::saveTaskFromAi,
+                            onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
+                            onOpenImageStudio = { viewModel.navigateTo(AppDestination.IMAGE_STUDIO) },
+                            onOpenLifeManager = { viewModel.navigateTo(AppDestination.LIFE_MANAGER) },
+                            onOpenVoiceOrb = { viewModel.navigateTo(AppDestination.VOICE_ORB) },
+                            onToast = viewModel::emitToast
+                        )
 
-                    AppDestination.IMAGE_STUDIO -> ImageStudioScreen(
-                        uiState = imageStudioState,
-                        gallery = generatedImages,
-                        activeProvider = activeProvider,
-                        editSourceBitmap = imageEditBitmap,
-                        editSourceLabel = imageEditLabel,
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.CHAT) },
-                        onPickEditImage = viewModel::setImageEditSource,
-                        onClearEditImage = viewModel::clearImageEditSource,
-                        onGenerate = viewModel::generateImage,
-                        onSaveToGallery = viewModel::saveImageToGallery,
-                        onDeleteImage = viewModel::deleteGeneratedImage
-                    )
+                        AppDestination.LIFE_MANAGER -> LifeManagerScreen(
+                            tasks = tasks,
+                            notes = notes,
+                            studySessions = studySessions,
+                            savedFiles = savedFiles,
+                            isOnline = isOnline,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.HOME) },
+                            onSaveTask = viewModel::saveTask,
+                            onDeleteTask = viewModel::deleteTask,
+                            onSaveNote = viewModel::saveNote,
+                            onDeleteNote = viewModel::deleteNote,
+                            onSaveStudySession = viewModel::saveStudySession,
+                            onDeleteStudySession = viewModel::deleteStudySession,
+                            onDeleteFile = viewModel::deleteSavedFile,
+                            onRefreshFiles = viewModel::refreshSavedFiles,
+                            onToast = viewModel::emitToast
+                        )
 
-                    AppDestination.MEMORY -> MemoryVaultScreen(
-                        memories = memories,
-                        memoryEnabled = settings.memoryEnabled,
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.CHAT) },
-                        onToggleGlobalMemory = viewModel::toggleMemoryEnabled,
-                        onAddMemory = viewModel::addMemory,
-                        onUpdateMemory = viewModel::updateMemory,
-                        onDeleteMemory = viewModel::deleteMemory
-                    )
+                        AppDestination.TOOLS_CENTER -> ToolsCenterScreen(
+                            initialTab = toolsInitialTab,
+                            connectionStatus = connectionStatus,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.HOME) },
+                            onOpenLifeManager = { viewModel.navigateTo(AppDestination.LIFE_MANAGER) },
+                            onLaunchAiPrompt = { prompt ->
+                                viewModel.startNewChat()
+                                viewModel.sendPrompt(prompt)
+                            },
+                            onToast = viewModel::emitToast
+                        )
 
-                    AppDestination.API_PROVIDERS -> ApiProvidersScreen(
-                        providers = providers,
-                        testingProviderId = testingProviderId,
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.CHAT) },
-                        onActivate = viewModel::setActiveProvider,
-                        onTest = { viewModel.testProvider(it) },
-                        onSave = viewModel::saveProvider,
-                        onDelete = viewModel::deleteCustomProvider
-                    )
+                        AppDestination.IMAGE_STUDIO -> ImageStudioScreen(
+                            uiState = imageStudioState,
+                            gallery = generatedImages,
+                            activeProvider = activeProvider,
+                            editSourceBitmap = imageEditBitmap,
+                            editSourceLabel = imageEditLabel,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.CHAT) },
+                            onPickEditImage = viewModel::setImageEditSource,
+                            onClearEditImage = viewModel::clearImageEditSource,
+                            onGenerate = viewModel::generateImage,
+                            onSaveToGallery = viewModel::saveImageToGallery,
+                            onDeleteImage = viewModel::deleteGeneratedImage
+                        )
 
-                    AppDestination.PRIVACY_CENTER -> PrivacyCenterScreen(
-                        memoryCount = memories.size,
-                        memoryEnabled = settings.memoryEnabled,
-                        conversationCount = conversations.size,
-                        savedKeyCount = providers.count { !it.isBuiltIn && it.encryptedApiKey.isNotBlank() },
-                        savedFileCount = savedFiles.size,
-                        savedFilesBytes = savedFiles.sumOf { it.sizeBytes },
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.CHAT) },
-                        onOpenMemoryVault = { viewModel.navigateTo(AppDestination.MEMORY) },
-                        onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
-                        onOpenFiles = {
-                            viewModel.refreshSavedFiles()
-                            viewModel.navigateTo(AppDestination.LIFE_MANAGER)
-                        },
-                        onExportBackup = { uri -> viewModel.exportBackup(uri, context) },
-                        onImportBackup = { uri -> viewModel.importBackup(uri, context) },
-                        onClearChatHistory = viewModel::clearAllHistory,
-                        onClearFileCache = viewModel::clearLocalFileCache,
-                        onEraseAllData = viewModel::clearAllLocalData
-                    )
+                        AppDestination.MEMORY -> MemoryVaultScreen(
+                            memories = memories,
+                            memoryEnabled = settings.memoryEnabled,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.SETTINGS) },
+                            onToggleGlobalMemory = viewModel::toggleMemoryEnabled,
+                            onAddMemory = viewModel::addMemory,
+                            onUpdateMemory = viewModel::updateMemory,
+                            onDeleteMemory = viewModel::deleteMemory
+                        )
 
-                    AppDestination.SETTINGS -> SettingsScreen(
-                        settings = settings,
-                        voiceState = voiceState,
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.HOME) },
-                        onUpdateTheme = viewModel::updateTheme,
-                        onUpdateAccentColor = viewModel::updateAccentColor,
-                        onUpdateFontScale = viewModel::updateFontScale,
-                        onUpdateChatStyle = viewModel::updateChatStyle,
-                        onToggleNotifications = viewModel::toggleNotifications,
-                        onToggleLowDataMode = viewModel::toggleLowDataMode,
-                        onUpdateLanguage = viewModel::updateLanguage,
-                        onUpdateTone = viewModel::updateTone,
-                        onUpdatePersonalityStyle = viewModel::updatePersonalityStyle,
-                        onUpdateResponseLength = viewModel::updateResponseLength,
-                        onToggleFunnyMode = viewModel::toggleFunnyMode,
-                        onToggleEmojiMode = viewModel::toggleEmojiMode,
-                        onToggleMemory = viewModel::toggleMemoryEnabled,
-                        onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
-                        onOpenPrivacyCenter = { viewModel.navigateTo(AppDestination.PRIVACY_CENTER) },
-                        onOpenAbout = { viewModel.navigateTo(AppDestination.ABOUT) },
-                        onToggleVoiceEnabled = viewModel::toggleVoiceEnabled,
-                        onToggleAutoSpeak = viewModel::toggleAutoSpeak,
-                        onUpdateVoiceGender = viewModel::updateVoiceGender,
-                        onTestVoice = viewModel::testVoice,
-                        onStopSpeaking = viewModel::stopSpeaking,
-                        onRefreshVoices = viewModel::refreshVoices,
-                        onOpenDeviceTtsSettings = { viewModel.voiceManager.openDeviceTtsSettings(context) },
-                        onUpdateTtsRate = viewModel::updateTtsRate,
-                        onUpdateTtsPitch = viewModel::updateTtsPitch,
-                        onUpdateTtsVolume = viewModel::updateTtsVolume,
-                        onUpdateTtsVoice = viewModel::updateTtsVoice,
-                        onSaveWebSearch = viewModel::saveWebSearchConfig,
-                        onClearAllData = viewModel::clearAllLocalData
-                    )
+                        AppDestination.API_PROVIDERS -> ApiProvidersScreen(
+                            providers = providers,
+                            testingProviderId = testingProviderId,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.SETTINGS) },
+                            onActivate = viewModel::setActiveProvider,
+                            onTest = { viewModel.testProvider(it) },
+                            onSave = viewModel::saveProvider,
+                            onDelete = viewModel::deleteCustomProvider
+                        )
 
-                    AppDestination.ABOUT -> ProfileHelpAboutScreen(
-                        userDisplayName = settings.userDisplayName,
-                        conversationCount = conversations.size + archivedConversations.size,
-                        taskCount = tasks.size,
-                        noteCount = notes.size,
-                        studyCount = studySessions.size,
-                        memoryCount = memories.size,
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.HOME) },
-                        onSaveDisplayName = viewModel::updateUserDisplayName,
-                        onOpenPrivacyCenter = { viewModel.navigateTo(AppDestination.PRIVACY_CENTER) },
-                        onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
-                        onOpenRoadmap = { viewModel.navigateTo(AppDestination.PLANS) }
-                    )
+                        AppDestination.PRIVACY_CENTER -> PrivacyCenterScreen(
+                            memoryCount = memories.size,
+                            memoryEnabled = settings.memoryEnabled,
+                            conversationCount = conversations.size,
+                            savedKeyCount = providers.count { !it.isBuiltIn && it.encryptedApiKey.isNotBlank() },
+                            savedFileCount = savedFiles.size,
+                            savedFilesBytes = savedFiles.sumOf { it.sizeBytes },
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.SETTINGS) },
+                            onOpenMemoryVault = { viewModel.navigateTo(AppDestination.MEMORY) },
+                            onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
+                            onOpenFiles = {
+                                viewModel.refreshSavedFiles()
+                                viewModel.navigateTo(AppDestination.LIFE_MANAGER)
+                            },
+                            onExportBackup = { uri -> viewModel.exportBackup(uri, context) },
+                            onImportBackup = { uri -> viewModel.importBackup(uri, context) },
+                            onClearChatHistory = viewModel::clearAllHistory,
+                            onClearFileCache = viewModel::clearLocalFileCache,
+                            onEraseAllData = viewModel::clearAllLocalData
+                        )
 
-                    AppDestination.PLANS -> FreeAndRoadmapScreen(
-                        showMenuButton = !isExpanded,
-                        onOpenMenu = openMenu,
-                        onBack = { viewModel.navigateTo(AppDestination.ABOUT) }
-                    )
+                        AppDestination.SETTINGS -> SettingsScreen(
+                            settings = settings,
+                            voiceState = voiceState,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.HOME) },
+                            onUpdateTheme = viewModel::updateTheme,
+                            onUpdateAccentColor = viewModel::updateAccentColor,
+                            onUpdateFontScale = viewModel::updateFontScale,
+                            onUpdateChatStyle = viewModel::updateChatStyle,
+                            onToggleNotifications = viewModel::toggleNotifications,
+                            onToggleLowDataMode = viewModel::toggleLowDataMode,
+                            onUpdateLanguage = viewModel::updateLanguage,
+                            onUpdateTone = viewModel::updateTone,
+                            onUpdatePersonalityStyle = viewModel::updatePersonalityStyle,
+                            onUpdateResponseLength = viewModel::updateResponseLength,
+                            onToggleFunnyMode = viewModel::toggleFunnyMode,
+                            onToggleEmojiMode = viewModel::toggleEmojiMode,
+                            onToggleMemory = viewModel::toggleMemoryEnabled,
+                            onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
+                            onOpenPrivacyCenter = { viewModel.navigateTo(AppDestination.PRIVACY_CENTER) },
+                            onOpenAbout = { viewModel.navigateTo(AppDestination.ABOUT) },
+                            onToggleVoiceEnabled = viewModel::toggleVoiceEnabled,
+                            onToggleAutoSpeak = viewModel::toggleAutoSpeak,
+                            onUpdateVoiceGender = viewModel::updateVoiceGender,
+                            onTestVoice = viewModel::testVoice,
+                            onStopSpeaking = viewModel::stopSpeaking,
+                            onRefreshVoices = viewModel::refreshVoices,
+                            onOpenDeviceTtsSettings = { viewModel.voiceManager.openDeviceTtsSettings(context) },
+                            onUpdateTtsRate = viewModel::updateTtsRate,
+                            onUpdateTtsPitch = viewModel::updateTtsPitch,
+                            onUpdateTtsVolume = viewModel::updateTtsVolume,
+                            onUpdateTtsVoice = viewModel::updateTtsVoice,
+                            onSaveWebSearch = viewModel::saveWebSearchConfig,
+                            onClearAllData = viewModel::clearAllLocalData
+                        )
+
+                        AppDestination.ABOUT -> ProfileHelpAboutScreen(
+                            userDisplayName = settings.userDisplayName,
+                            conversationCount = conversations.size + archivedConversations.size,
+                            taskCount = tasks.size,
+                            noteCount = notes.size,
+                            studyCount = studySessions.size,
+                            memoryCount = memories.size,
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.SETTINGS) },
+                            onSaveDisplayName = viewModel::updateUserDisplayName,
+                            onOpenPrivacyCenter = { viewModel.navigateTo(AppDestination.PRIVACY_CENTER) },
+                            onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
+                            onOpenRoadmap = { viewModel.navigateTo(AppDestination.PLANS) }
+                        )
+
+                        AppDestination.PLANS -> FreeAndRoadmapScreen(
+                            showMenuButton = true,
+                            onOpenMenu = openMenu,
+                            onBack = { viewModel.navigateTo(AppDestination.ABOUT) }
+                        )
+                    }
                 }
             }
 
-            if (isExpanded) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    drawerContent()
-                    Box(modifier = Modifier.weight(1f)) {
-                        screenContent()
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                drawerContent = drawerContent
+            ) {
+                if (isExpanded) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        NavigationRail(
+                            modifier = Modifier.fillMaxHeight(),
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            header = {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Spacer(Modifier.height(8.dp))
+                                    AyBrandLogo(size = 36.dp, cornerRadius = 10.dp)
+                                    IconButton(onClick = openMenu) {
+                                        Icon(Icons.Rounded.Menu, contentDescription = "More tools")
+                                    }
+                                }
+                            }
+                        ) {
+                            PRIMARY_NAV_ITEMS.forEach { item ->
+                                val selected = destination == item.destination
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { viewModel.navigateTo(item.destination) },
+                                    icon = {
+                                        Icon(
+                                            if (selected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = item.label
+                                        )
+                                    },
+                                    label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.testTag(item.testTag)
+                                )
+                            }
+                        }
+                        screenBody(Modifier.weight(1f).fillMaxHeight())
+                    }
+                } else {
+                    Scaffold(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        bottomBar = {
+                            if (isPrimaryBottomDestination) {
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    windowInsets = NavigationBarDefaults.windowInsets
+                                ) {
+                                    PRIMARY_NAV_ITEMS.forEach { item ->
+                                        val selected = destination == item.destination
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { viewModel.navigateTo(item.destination) },
+                                            icon = {
+                                                Icon(
+                                                    if (selected) item.selectedIcon else item.unselectedIcon,
+                                                    contentDescription = item.label
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    item.label,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            modifier = Modifier.testTag(item.testTag)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        val modifier = if (isPrimaryBottomDestination) {
+                            Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding)
+                        } else {
+                            Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                        }
+                        screenBody(modifier)
                     }
                 }
-            } else {
-                ModalNavigationDrawer(
-                    drawerState = drawerState,
-                    drawerContent = drawerContent,
-                    content = screenContent
-                )
             }
         }
 
@@ -485,7 +620,7 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 88.dp, start = 16.dp, end = 16.dp)
+                .padding(bottom = 92.dp, start = 16.dp, end = 16.dp)
         )
 
         AyOnboardingOverlay(

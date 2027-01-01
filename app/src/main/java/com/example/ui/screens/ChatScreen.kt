@@ -276,20 +276,20 @@ fun ChatScreen(
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "AY AI Assistant",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "Chat",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = activeProvider?.let {
                                     val modeTag = if (settings.activeMode != AssistantMode.GENERAL) {
-                                        "${settings.activeMode.badgeEmoji} ${settings.activeMode.shortLabel} • "
+                                        "${settings.activeMode.shortLabel} • "
                                     } else ""
-                                    "$modeTag${it.name} • ${it.modelId}"
-                                } ?: "Loading engine…",
+                                    "$modeTag${it.name}"
+                                } ?: "Connecting…",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -302,10 +302,10 @@ fun ChatScreen(
                         onClick = onOpenVoiceOrb,
                         modifier = Modifier.testTag("chat_open_orb_button")
                     ) {
-                        AyAiOrb(
-                            size = 26.dp,
-                            state = currentOrbState,
-                            showMonogram = false
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Open Live Voice",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     if (voiceState.ttsStatus != SpeechPlaybackStatus.IDLE) {
@@ -684,14 +684,12 @@ private fun WelcomeHeroView(
         verticalArrangement = Arrangement.Center
     ) {
         item {
-            Box(contentAlignment = Alignment.Center) {
-                if (orbState != OrbState.IDLE) {
-                    AyAiOrb(size = 136.dp, state = orbState, showMonogram = false)
-                }
+            if (orbState != OrbState.IDLE) {
+                AyAiOrb(size = 88.dp, state = orbState, showMonogram = false)
+            } else {
                 AyBrandLogo(
-                    size = 104.dp,
-                    cornerRadius = 26.dp,
-                    showNeonBorder = true,
+                    size = 76.dp,
+                    cornerRadius = 22.dp,
                     showGlow = true
                 )
             }

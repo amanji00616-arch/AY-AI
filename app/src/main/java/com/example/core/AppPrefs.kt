@@ -4,13 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 
 enum class AppThemeMode(val id: String, val label: String, val subtitle: String, val isLight: Boolean = false) {
-    GALAXY_FUSION("galaxy_fusion", "Galaxy Fusion", "Blue • Purple • Pink • Cyan"),
-    OCEAN_NEON("ocean_neon", "Ocean Neon", "Sky Blue • Cyan • Teal"),
-    PURPLE_DREAM("purple_dream", "Purple Dream", "Purple • Violet • Lavender • Pink"),
-    CYBER_NIGHT("cyber_night", "Cyber Night", "Electric Blue • Magenta • Space"),
-    AURORA("aurora", "Aurora", "Teal • Mint • Cyan • Purple"),
-    ROYAL_COSMIC("royal_cosmic", "Royal Cosmic", "Purple • Gold • Blue • Midnight"),
-    CLEAN_LIGHT("clean_light", "Clean Light", "Soft White • Sky • Lavender", isLight = true);
+    GALAXY_FUSION("galaxy_fusion", "Pure Black", "Black • Electric Blue • Purple"),
+    OCEAN_NEON("ocean_neon", "Deep Blue", "Black • Sky Blue • Teal"),
+    PURPLE_DREAM("purple_dream", "Royal Purple", "Black • Violet • Blue"),
+    CYBER_NIGHT("cyber_night", "Carbon Dark", "Black • Blue • Soft Magenta"),
+    AURORA("aurora", "Mint Dark", "Black • Teal • Blue"),
+    ROYAL_COSMIC("royal_cosmic", "Indigo Night", "Dark Indigo • Blue • Gold"),
+    CLEAN_LIGHT("clean_light", "Clean Light", "White • Blue • Subtle Purple", isLight = true);
 
     companion object {
         fun fromId(id: String?): AppThemeMode = when (id) {
@@ -221,6 +221,10 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_SPEAK, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_SPEAK, value).apply()
 
+    var continuousLiveVoiceEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CONTINUOUS_LIVE_VOICE, true)
+        set(value) = prefs.edit().putBoolean(KEY_CONTINUOUS_LIVE_VOICE, value).apply()
+
     var voiceGenderId: String
         get() = prefs.getString(KEY_VOICE_GENDER, "female").orEmpty().ifBlank { "female" }
         set(value) = prefs.edit().putString(KEY_VOICE_GENDER, value).apply()
@@ -271,6 +275,7 @@ class AppPrefs(context: Context) {
         private const val KEY_TTS_VOICE = "tts_voice"
         private const val KEY_VOICE_ENABLED = "voice_enabled"
         private const val KEY_AUTO_SPEAK = "auto_speak_enabled"
+        private const val KEY_CONTINUOUS_LIVE_VOICE = "continuous_live_voice_enabled"
         private const val KEY_VOICE_GENDER = "voice_gender"
     }
 }

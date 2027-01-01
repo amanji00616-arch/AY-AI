@@ -273,10 +273,10 @@ fun VoiceAssistantControlsPanel(
                     )
                     Text(
                         text = when {
-                            voiceState.isListening -> "LISTENING…"
-                            voiceState.isFinalizingSpeech -> "FINALIZING SPEECH…"
-                            isGenerating -> "AY AI IS THINKING…"
-                            voiceState.ttsStatus == SpeechPlaybackStatus.PLAYING -> "AY AI IS SPEAKING…"
+                            voiceState.isListening -> "🎤 Listening..."
+                            voiceState.isFinalizingSpeech -> "Processing your voice..."
+                            isGenerating -> "🧠 AY AI is thinking..."
+                            voiceState.ttsStatus == SpeechPlaybackStatus.PLAYING -> "🔊 AY AI is speaking..."
                             orbState == OrbState.ERROR -> "ERROR — $statusLabel"
                             else -> "VOICE STATUS • $statusLabel"
                         },
@@ -314,7 +314,7 @@ fun VoiceAssistantControlsPanel(
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = if (voiceState.isListening) "You said (live)" else "You said",
+                            text = "📝 You said:",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -337,11 +337,7 @@ fun VoiceAssistantControlsPanel(
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = when {
-                                voiceState.ttsStatus == SpeechPlaybackStatus.PLAYING -> "AY AI (speaking…)"
-                                isGenerating -> "AY AI is thinking…"
-                                else -> "AY AI"
-                            },
+                            text = "🤖 AY AI:",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = if (tokens.isLight) RoyalPurple else GalaxyCyan
                         )
@@ -401,7 +397,7 @@ fun VoiceAssistantControlsPanel(
                         text = if (orbState == OrbState.OFFLINE) {
                             "You are offline. Reconnect for AI replies, or open offline Notes, Tasks & Calculator anytime."
                         } else {
-                            "Tap the Mic or the AY Orb and speak in English, Hindi, or Hinglish. Your live transcript and AY AI replies will appear right here."
+                            "Tap the microphone and start speaking."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -424,7 +420,7 @@ fun VoiceAssistantControlsPanel(
                             when (lang) {
                                 AssistantLanguage.AUTO -> "Auto"
                                 AssistantLanguage.ENGLISH -> "English"
-                                AssistantLanguage.HINDI -> "हिन्दी"
+                                AssistantLanguage.HINDI -> "हिंदी"
                                 AssistantLanguage.HINGLISH -> "Hinglish"
                             }
                         )

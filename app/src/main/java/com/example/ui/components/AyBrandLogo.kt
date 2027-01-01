@@ -34,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -48,55 +47,42 @@ import com.example.R
 import com.example.ui.theme.LocalGalaxyTokens
 
 /**
- * Official futuristic 3D chrome "AY" emblem rendered asynchronously via Coil.
- * Always keeps ONLY "AY" branding and adapts its neon bevel/glow to the active Galaxy preset.
+ * Minimal, original abstract AI symbol logo (no text or letters) with subtle blue-purple gradient.
+ * Used consistently across the app icon, splash screen, navigation, and headers.
  */
 @Composable
 fun AyBrandLogo(
-    size: Dp = 56.dp,
+    size: Dp = 44.dp,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = (size * 0.24f),
-    showNeonBorder: Boolean = true,
+    cornerRadius: Dp = (size * 0.28f),
+    showNeonBorder: Boolean = false,
     showGlow: Boolean = false
 ) {
     val tokens = LocalGalaxyTokens.current
     val shape = RoundedCornerShape(cornerRadius)
     val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_ay_brand_logo_1798781713549)
+        painterResource(R.drawable.ay_minimal_ai_symbol_1798807349865)
     } else {
         null
     }
 
-    val neonBrush = Brush.linearGradient(
+    val subtleBorder = Brush.linearGradient(
         colors = listOf(
-            tokens.primary.copy(alpha = 0.9f),
-            tokens.secondary.copy(alpha = 0.85f),
-            tokens.tertiary.copy(alpha = 0.8f)
+            tokens.primary.copy(alpha = if (showGlow) 0.55f else 0.35f),
+            tokens.secondary.copy(alpha = if (showGlow) 0.45f else 0.30f)
         )
     )
 
     Box(
         modifier = modifier
             .size(size)
-            .then(
-                if (showGlow) {
-                    Modifier.shadow(
-                        elevation = 16.dp,
-                        shape = shape,
-                        ambientColor = tokens.glowPrimary.copy(alpha = 0.55f),
-                        spotColor = tokens.glowSecondary.copy(alpha = 0.55f)
-                    )
-                } else {
-                    Modifier
-                }
-            )
             .clip(shape)
-            .background(Color(0xFF000719))
+            .background(Color(0xFF0C1323))
             .then(
-                if (showNeonBorder) {
+                if (showNeonBorder || showGlow) {
                     Modifier.border(
-                        width = if (size >= 80.dp) 1.5.dp else 1.dp,
-                        brush = neonBrush,
+                        width = 1.dp,
+                        brush = subtleBorder,
                         shape = shape
                     )
                 } else {
@@ -106,8 +92,8 @@ fun AyBrandLogo(
         contentAlignment = Alignment.Center
     ) {
         AsyncImage(
-            model = R.drawable.img_ay_brand_logo_1798781713549,
-            contentDescription = "AY official logo",
+            model = R.drawable.ay_minimal_ai_symbol_1798807349865,
+            contentDescription = "AY AI Assistant symbol",
             placeholder = previewPainter,
             error = previewPainter,
             contentScale = ContentScale.Crop,
@@ -117,13 +103,12 @@ fun AyBrandLogo(
 }
 
 /**
- * Layered glassmorphic card with subtle 3D elevation, colorful shadow glow, and illuminated borders.
- * Lightweight for smooth Android performance across dark and light presets.
+ * Clean, calm surface card with restrained border and zero excessive neon glow.
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 18.dp,
     highlightAccent: Boolean = false,
     accentColorOverride: Color? = null,
     onClick: (() -> Unit)? = null,
@@ -132,38 +117,15 @@ fun GlassCard(
 ) {
     val tokens = LocalGalaxyTokens.current
     val shape = RoundedCornerShape(cornerRadius)
-    val borderBrush = when {
-        accentColorOverride != null -> Brush.linearGradient(
-            colors = listOf(
-                accentColorOverride.copy(alpha = if (tokens.isLight) 0.52f else 0.65f),
-                tokens.secondary.copy(alpha = if (tokens.isLight) 0.28f else 0.35f),
-                accentColorOverride.copy(alpha = if (tokens.isLight) 0.18f else 0.25f)
-            )
-        )
-        highlightAccent -> tokens.borderBrush()
-        else -> Brush.linearGradient(
-            colors = listOf(
-                tokens.outline.copy(alpha = if (tokens.isLight) 0.7f else 0.6f),
-                tokens.outlineSoft.copy(alpha = 0.42f)
-            )
-        )
+    val borderColor = when {
+        accentColorOverride != null -> accentColorOverride.copy(alpha = if (tokens.isLight) 0.35f else 0.40f)
+        highlightAccent -> tokens.primary.copy(alpha = if (tokens.isLight) 0.35f else 0.42f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (tokens.isLight) 0.85f else 0.72f)
     }
     val surfaceColor = if (tokens.isLight) {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+        MaterialTheme.colorScheme.surface
     } else {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
-    }
-    val glowModifier = if (highlightAccent || accentColorOverride != null) {
-        val spot = (accentColorOverride ?: tokens.glowSecondary).copy(alpha = if (tokens.isLight) 0.16f else 0.28f)
-        val ambient = tokens.glowPrimary.copy(alpha = if (tokens.isLight) 0.12f else 0.22f)
-        Modifier.shadow(
-            elevation = if (tokens.isLight) 6.dp else 10.dp,
-            shape = shape,
-            ambientColor = ambient,
-            spotColor = spot
-        )
-    } else {
-        Modifier
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
     }
 
     if (onClick != null) {
@@ -171,8 +133,9 @@ fun GlassCard(
             onClick = onClick,
             shape = shape,
             color = surfaceColor,
-            border = BorderStroke(1.dp, borderBrush),
-            modifier = modifier.then(glowModifier)
+            border = BorderStroke(1.dp, borderColor),
+            tonalElevation = 1.dp,
+            modifier = modifier
         ) {
             Column(modifier = Modifier.padding(contentPadding), content = content)
         }
@@ -180,8 +143,9 @@ fun GlassCard(
         Surface(
             shape = shape,
             color = surfaceColor,
-            border = BorderStroke(1.dp, borderBrush),
-            modifier = modifier.then(glowModifier)
+            border = BorderStroke(1.dp, borderColor),
+            tonalElevation = 1.dp,
+            modifier = modifier
         ) {
             Column(modifier = Modifier.padding(contentPadding), content = content)
         }
@@ -189,7 +153,8 @@ fun GlassCard(
 }
 
 /**
- * Ambient Galaxy background with multi-point radial light effects matching the selected theme preset.
+ * Clean pure black background on dark themes (or crisp white on light theme) —
+ * no planets, stars, galaxies, or cosmic radial spotlights.
  */
 @Composable
 fun AyBrandGradientBackground(
@@ -197,84 +162,38 @@ fun AyBrandGradientBackground(
     content: @Composable () -> Unit
 ) {
     val tokens = LocalGalaxyTokens.current
-    val primaryGlowAlpha = if (tokens.isLight) 0.14f else 0.16f
-    val secondaryGlowAlpha = if (tokens.isLight) 0.12f else 0.14f
-    val tertiaryGlowAlpha = if (tokens.isLight) 0.08f else 0.08f
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        tokens.canvasTop,
-                        tokens.canvasMid,
-                        tokens.canvasBottom
-                    )
-                )
+                if (tokens.isLight) tokens.canvasTop else tokens.canvasTop
             )
-            .drawBehind {
-                // Top-left primary ambient light
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            tokens.glowPrimary.copy(alpha = primaryGlowAlpha),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.12f, size.height * 0.06f),
-                        radius = size.maxDimension * 0.55f
-                    ),
-                    center = Offset(size.width * 0.12f, size.height * 0.06f),
-                    radius = size.maxDimension * 0.55f
-                )
-                // Mid-right secondary ambient light
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            tokens.glowSecondary.copy(alpha = secondaryGlowAlpha),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.92f, size.height * 0.34f),
-                        radius = size.maxDimension * 0.5f
-                    ),
-                    center = Offset(size.width * 0.92f, size.height * 0.34f),
-                    radius = size.maxDimension * 0.5f
-                )
-                // Lower-left subtle tertiary accent glow
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            tokens.tertiary.copy(alpha = tertiaryGlowAlpha),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.2f, size.height * 0.88f),
-                        radius = size.maxDimension * 0.48f
-                    ),
-                    center = Offset(size.width * 0.2f, size.height * 0.88f),
-                    radius = size.maxDimension * 0.48f
-                )
-            }
     ) {
         content()
     }
 }
 
 /**
- * Lightweight Galaxy gradient primary action button with colorful shadow and ripple feedback.
+ * Clean primary action button with a tasteful blue-to-purple gradient (no heavy neon shadow).
  */
 @Composable
 fun GalaxyGradientButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    gradientColors: List<Color> = LocalGalaxyTokens.current.heroGradient,
+    gradientColors: List<Color> = listOf(
+        LocalGalaxyTokens.current.glowPrimary,
+        LocalGalaxyTokens.current.secondary
+    ),
     cornerRadius: Dp = 14.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
     content: @Composable RowScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
+    val safeColors = if (gradientColors.size >= 2) gradientColors.take(2) else listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
     val brush = if (enabled) {
-        Brush.linearGradient(gradientColors)
+        Brush.linearGradient(safeColors)
     } else {
         Brush.linearGradient(
             listOf(
@@ -288,18 +207,6 @@ fun GalaxyGradientButton(
     Box(
         modifier = modifier
             .height(48.dp)
-            .then(
-                if (enabled) {
-                    Modifier.shadow(
-                        elevation = 10.dp,
-                        shape = shape,
-                        ambientColor = gradientColors.first().copy(alpha = 0.45f),
-                        spotColor = gradientColors.last().copy(alpha = 0.45f)
-                    )
-                } else {
-                    Modifier
-                }
-            )
             .clip(shape)
             .background(brush)
             .clickable(enabled = enabled, onClick = onClick)
@@ -317,29 +224,26 @@ fun GalaxyGradientButton(
 }
 
 /**
- * Lightweight animated multicolor Galaxy loading bar for streaming & async states.
+ * Subtle animated blue-purple progress bar for streaming responses.
  */
 @Composable
 fun GalaxyLoadingBar(
     modifier: Modifier = Modifier,
-    height: Dp = 3.dp
+    height: Dp = 2.5.dp
 ) {
     val tokens = LocalGalaxyTokens.current
-    val transition = rememberInfiniteTransition(label = "galaxy_loader")
+    val transition = rememberInfiniteTransition(label = "minimal_loader")
     val shift by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "galaxy_loader_shift"
+        label = "minimal_loader_shift"
     )
-    val colors = if (shift < 0.5f) {
-        tokens.heroGradient
-    } else {
-        tokens.heroGradient.reversed()
-    }
+    val pair = listOf(tokens.glowPrimary, tokens.secondary)
+    val colors = if (shift < 0.5f) pair else pair.reversed()
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -348,8 +252,8 @@ fun GalaxyLoadingBar(
             .background(
                 Brush.linearGradient(
                     colors = colors,
-                    start = Offset(x = -200f + shift * 400f, y = 0f),
-                    end = Offset(x = 400f + shift * 400f, y = 0f)
+                    start = Offset(x = -180f + shift * 360f, y = 0f),
+                    end = Offset(x = 360f + shift * 360f, y = 0f)
                 )
             )
     )
