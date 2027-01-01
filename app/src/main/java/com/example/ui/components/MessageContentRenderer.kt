@@ -214,13 +214,14 @@ private fun splitTableRow(line: String): List<String> =
 fun RichMessageBody(
     text: String,
     textColor: Color = MaterialTheme.colorScheme.onSurface,
+    compact: Boolean = false,
     onCopyToast: (String) -> Unit
 ) {
     val segments = remember(text) { parseMarkdownSegments(text) }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp)) {
         segments.forEach { segment ->
             when (segment) {
-                is ContentSegment.TextBlock -> MarkdownTextParagraphs(segment.text, textColor)
+                is ContentSegment.TextBlock -> MarkdownTextParagraphs(segment.text, textColor, compact = compact)
                 is ContentSegment.CodeBlock -> CodeBlockCard(
                     language = segment.language,
                     code = segment.code,
@@ -241,10 +242,15 @@ fun RichMessageBody(
 }
 
 @Composable
-private fun MarkdownTextParagraphs(raw: String, textColor: Color) {
+private fun MarkdownTextParagraphs(
+    raw: String,
+    textColor: Color,
+    compact: Boolean = false
+) {
     val lines = remember(raw) { raw.split("\n") }
     val numberedRegex = remember { Regex("^(\\d+)\\.\\s+(.*)$") }
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    val bodyStyle = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp)) {
         lines.forEach { line ->
             val trimmed = line.trim()
             val numMatch = numberedRegex.matchEntire(trimmed)
@@ -298,12 +304,12 @@ private fun MarkdownTextParagraphs(raw: String, textColor: Color) {
                     Text(
                         text = "${numMatch.groupValues[1]}.",
                         color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                        style = bodyStyle.copy(fontWeight = FontWeight.Bold),
                         modifier = Modifier.padding(end = 8.dp)
                     )
                     Text(
                         text = formatInlineMarkdown(numMatch.groupValues[2], MaterialTheme.colorScheme.primary),
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = bodyStyle,
                         color = textColor
                     )
                 }
@@ -314,18 +320,18 @@ private fun MarkdownTextParagraphs(raw: String, textColor: Color) {
                     Text(
                         text = "•",
                         color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                        style = bodyStyle.copy(fontWeight = FontWeight.Bold),
                         modifier = Modifier.padding(end = 8.dp)
                     )
                     Text(
                         text = formatInlineMarkdown(trimmed.drop(2), MaterialTheme.colorScheme.primary),
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = bodyStyle,
                         color = textColor
                     )
                 }
                 else -> Text(
                     text = formatInlineMarkdown(trimmed, MaterialTheme.colorScheme.primary),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = bodyStyle,
                     color = textColor
                 )
             }
@@ -338,6 +344,18 @@ private fun formatInlineMarkdown(text: String, accent: Color): AnnotatedString {
         var i = 0
         while (i < text.length) {
             when {
+                text.startsWith("***", i) -> {
+                    val end = text.indexOf("***", i + 3)
+                    if (end != -1) {
+                        pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
+                        append(text.substring(i + 3, end))
+                        pop()
+                        i = end + 3
+                    } else {
+                        // Hide dangling streaming delimiter cleanly
+                        i += 3
+                    }
+                }
                 text.startsWith("**", i) -> {
                     val end = text.indexOf("**", i + 2)
                     if (end != -1) {
@@ -346,7 +364,11 @@ private fun formatInlineMarkdown(text: String, accent: Color): AnnotatedString {
                         pop()
                         i = end + 2
                     } else {
-                        append("**"); i += 2
+                        // Hide dangling streaming "**" rather than flashing raw Markdown
+                        pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+                        append(text.substring(i + 2))
+                        pop()
+                        i = text.length
                     }
                 }
                 text[i] == '`' -> {

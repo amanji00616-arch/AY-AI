@@ -341,16 +341,21 @@ fun VoiceAssistantControlsPanel(
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = if (tokens.isLight) RoyalPurple else GalaxyCyan
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = when {
-                                isGenerating && streamingText.isBlank() ->
-                                    if (isSearchingWeb) "Searching the web for fresh context…" else "Preparing your response…"
-                                else -> liveAyReply
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Spacer(Modifier.height(4.dp))
+                        if (isGenerating && streamingText.isBlank()) {
+                            Text(
+                                text = if (isSearchingWeb) "Searching the web for fresh context…" else "Preparing your response…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            RichMessageBody(
+                                text = liveAyReply,
+                                textColor = MaterialTheme.colorScheme.onSurface,
+                                compact = true,
+                                onCopyToast = onToast
+                            )
+                        }
                     }
                 }
 

@@ -154,6 +154,55 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `math formatter handles live voice latex examples streaming and fallbacks`() {
+    // Exact tokens reported by the user in Live Voice
+    assertEquals("Volume", MathFormatter.cleanLatexToReadable("""$\text{Volume}$"""))
+    assertEquals("4 ÷ 3", MathFormatter.cleanLatexToReadable("""\frac{4}{3}"""))
+    assertEquals("×", MathFormatter.cleanLatexToReadable("""\times"""))
+    assertEquals("cm³", MathFormatter.cleanLatexToReadable("""\text{ cm}^3"""))
+    assertEquals("cm³", MathFormatter.cleanLatexToReadable("""$ \text{ cm}^3 $"""))
+    assertEquals("1436.76 cm³", MathFormatter.cleanLatexToReadable("""1436.76$ \text{ cm}^3 $"""))
+
+    // Combined tightly packed formula without spaces
+    val tight = MathFormatter.cleanLatexToReadable("""$\text{Volume}\frac{4}{3}\times\pi r^3$""")
+    assertEquals("Volume 4 ÷ 3 × π r³", tight)
+
+    // Unclosed streaming delimiters and trailing lone "$"
+    assertEquals("Volume", MathFormatter.cleanLatexToReadable("""$\text{Volume}"""))
+    assertEquals("100 cm³", MathFormatter.cleanLatexToReadable("""100\text{ cm}^3$"""))
+    assertEquals("4 ÷ 3 × 25", MathFormatter.cleanLatexToReadable("""$$\frac{4}{3} \times 25"""))
+
+    // Division, square root, powers, unknown commands, escaped dollar currency
+    assertEquals("10 ÷ 2 = 5 and √25 = 5", MathFormatter.cleanLatexToReadable("""$10 \div 2 = 5$ and $\sqrt{25} = 5$"""))
+    assertEquals("abc", MathFormatter.cleanLatexToReadable("""\customcmd{abc}"""))
+    assertEquals("Price is $50 only", MathFormatter.cleanLatexToReadable("""Price is \$50 only"""))
+
+    // Full step-by-step Hinglish sphere volume solution parsed for RichMessageBody
+    val stepByStep = """
+      **Sphere ka Volume Formula:**
+      $$\text{Volume} = \frac{4}{3} \times \pi \times r^3$$
+
+      **Values put karenge:**
+      1. ${'$'}r = 7\text{ cm}$
+      2. $\text{Volume} = \frac{4}{3} \times \frac{22}{7} \times (7)^3$
+      3. Final answer: $1437.33\text{ cm}^3$
+    """.trimIndent()
+
+    val segments = parseMarkdownSegments(stepByStep)
+    assertTrue(segments.any { it is ContentSegment.TextBlock })
+    val renderedText = segments.filterIsInstance<ContentSegment.TextBlock>().joinToString("\n") { it.text }
+    assertTrue("Heading should remain for bold rendering", renderedText.contains("**Values put karenge:**"))
+    assertTrue("Fraction should be converted cleanly", renderedText.contains("4 ÷ 3"))
+    assertTrue("Power should be superscripted", renderedText.contains("cm³"))
+    assertTrue("Line breaks and numbered steps must remain", renderedText.contains("1. ") && renderedText.contains("2. ") && renderedText.contains("3. "))
+    assertFalse("No raw \\frac left", renderedText.contains("\\frac"))
+    assertFalse("No raw \\text left", renderedText.contains("\\text"))
+    assertFalse("No raw \\times left", renderedText.contains("\\times"))
+    assertFalse("No raw \\div left", renderedText.contains("\\div"))
+    assertFalse("No stray math $ left", renderedText.contains("$"))
+  }
+
+  @Test
   fun `personality engine detects moods and honors funny and emoji toggles`() {
     assertEquals(UserMood.EXCITED, AiPersonalityEngine.detectMood("Bro, I passed my exam!"))
     assertEquals(UserMood.PLAYFUL, AiPersonalityEngine.detectMood("I made a silly mistake lol"))

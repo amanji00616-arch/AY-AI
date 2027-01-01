@@ -100,6 +100,7 @@ import com.example.ui.components.AyAiOrb
 import com.example.ui.components.AyBrandGradientBackground
 import com.example.ui.components.GlassCard
 import com.example.ui.components.OrbState
+import com.example.ui.components.RichMessageBody
 import com.example.ui.components.orbStatusMeta
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ErrorCoral
@@ -433,7 +434,7 @@ fun VoiceOrbScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 76.dp, max = 210.dp)
+                                .heightIn(min = 76.dp, max = 280.dp)
                                 .verticalScroll(transcriptScroll),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -473,20 +474,26 @@ fun VoiceOrbScreen(
                             }
 
                             if (isGenerating || liveAyReply.isNotBlank()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
                                         text = "🤖 AY AI:",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = RoyalPurple
                                     )
-                                    Text(
-                                        text = when {
-                                            isGenerating && streamingText.isBlank() -> "Preparing your reply…"
-                                            else -> liveAyReply
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    if (isGenerating && streamingText.isBlank()) {
+                                        Text(
+                                            text = "Preparing your reply…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        RichMessageBody(
+                                            text = liveAyReply,
+                                            textColor = MaterialTheme.colorScheme.onSurface,
+                                            compact = true,
+                                            onCopyToast = onToast
+                                        )
+                                    }
                                 }
                             }
 
