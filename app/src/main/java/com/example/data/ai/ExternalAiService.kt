@@ -48,9 +48,15 @@ class ExternalAiService(
 
     private fun bitmapToBase64Jpeg(bitmap: Bitmap): String {
         val scaled = scaleBitmapIfLarge(bitmap, 1280)
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        return try {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            if (scaled !== bitmap && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+        }
     }
 
     private fun scaleBitmapIfLarge(bitmap: Bitmap, maxDim: Int): Bitmap {
@@ -310,9 +316,15 @@ class ExternalAiService(
 
     private fun bitmapToPngBytes(bitmap: Bitmap, maxDim: Int = 1280): ByteArray {
         val scaled = scaleBitmapIfLarge(bitmap, maxDim)
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
-        return out.toByteArray()
+        return try {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        } finally {
+            if (scaled !== bitmap && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+        }
     }
 
     suspend fun generateOrEditImageGeminiRest(
@@ -518,8 +530,12 @@ class ExternalAiService(
                 parseOpenAiImagePayload(raw, isEdit = false)
             }
         } catch (e: ImageStudioException) {
-            // Some OpenAI-compatible image models reject response_format with HTTP 400; retry once cleanly without it.
-            if (!isGptImage && e.message.contains("response_format", ignoreCase = true)) {
+            // Never retry quota / rate-limit errors. Only retry once if an OpenAI-compatible model rejects response_format.
+            if (!isGptImage &&
+                e.errorType != ImageStudioErrorType.INSUFFICIENT_QUOTA &&
+                !e.isZeroQuota &&
+                e.message.contains("response_format", ignoreCase = true)
+            ) {
                 executeImageRequest(buildGenRequest(includeResponseFormat = false), model, isEdit = false) { raw ->
                     parseOpenAiImagePayload(raw, isEdit = false)
                 }
@@ -540,9 +556,24 @@ class ExternalAiService(
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val parsedMsg = parseApiError(response.code, raw)
+                    val errType = classifyImageError(parsedMsg, httpCode = response.code, isEdit = isEdit)
+                    val zeroQuota = errType == ImageStudioErrorType.INSUFFICIENT_QUOTA &&
+                        (isZeroQuotaError(parsedMsg) || isZeroQuotaError(raw))
+                    val finalMessage = if (zeroQuota) {
+                        "Quota unavailable for $model: the provider reported a Free Tier quota limit of 0. Retrying will not add quota — enable billing on this provider or switch to another compatible image provider in API Settings."
+                    } else if (errType == ImageStudioErrorType.INSUFFICIENT_QUOTA) {
+                        "Quota or rate limit exceeded for $model: $parsedMsg"
+                    } else {
+                        parsedMsg
+                    }
                     throw ImageStudioException(
-                        errorType = classifyImageError(parsedMsg, httpCode = response.code, isEdit = isEdit),
-                        message = parsedMsg
+                        errorType = errType,
+                        message = finalMessage,
+                        isZeroQuota = zeroQuota,
+                        isRetryable = errType != ImageStudioErrorType.INSUFFICIENT_QUOTA &&
+                            errType != ImageStudioErrorType.INVALID_API_KEY &&
+                            errType != ImageStudioErrorType.UNSUPPORTED_MODEL &&
+                            !zeroQuota
                     )
                 }
                 val bitmap = parser(raw)

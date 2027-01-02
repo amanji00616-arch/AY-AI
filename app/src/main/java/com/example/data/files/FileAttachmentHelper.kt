@@ -163,15 +163,100 @@ object FileAttachmentHelper {
         }
     }
 
-    fun loadBitmapFromPath(path: String): Bitmap? {
-        if (path.isBlank()) return null
+    fun isValidNonEmptyImageFile(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
         val file = File(path)
-        if (!file.exists()) return null
-        return try {
-            val bytes = file.readBytes()
-            decodeScaledBitmap(bytes, maxDim = 1440)
+        return file.exists() && file.isFile && file.length() > 0L
+    }
+
+    /**
+     * Safely deletes ONLY temporary capture files inside cacheDir/camera_captures.
+     * Never deletes user-accepted photos in filesDir/attachments or generated_images.
+     */
+    fun safeDeleteTempFile(context: Context, path: String?) {
+        if (path.isNullOrBlank()) return
+        try {
+            val cacheRoot = File(context.cacheDir, "camera_captures").canonicalFile
+            val target = File(path).canonicalFile
+            if (target.path.startsWith(cacheRoot.path) && target.exists() && target.isFile) {
+                target.delete()
+            }
         } catch (_: Exception) {
-            BitmapFactory.decodeFile(path)
+            // Ignore cleanup errors for temp files
+        }
+    }
+
+    /**
+     * Memory-safe bitmap loader that avoids reading full 12MP-50MP JPEGs into a byte array.
+     * Decodes bounds first, subsamples to maxDim, reads EXIF directly from file path,
+     * recycles intermediate unrotated bitmaps, and falls back to RGB_565 on OOM.
+     */
+    fun loadBitmapFromPath(path: String, maxDim: Int = 1440): Bitmap? {
+        if (!isValidNonEmptyImageFile(path)) return null
+        return try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, boundsOpts)
+            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+
+            var sample = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxDim)
+            val decoded = decodeFileWithOomFallback(path, sample, maxDim) ?: return null
+            val rotated = applyExifOrientationFromPath(path, decoded)
+            if (rotated !== decoded && !decoded.isRecycled) {
+                decoded.recycle()
+            }
+            scaleDownIfNeeded(rotated, maxDim)
+        } catch (_: OutOfMemoryError) {
+            try {
+                val fallbackOpts = BitmapFactory.Options().apply {
+                    inSampleSize = 4
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                BitmapFactory.decodeFile(path, fallbackOpts)
+            } catch (_: Throwable) {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun loadBitmapFromPathAsync(path: String, maxDim: Int = 1440): Bitmap? =
+        withContext(Dispatchers.IO) {
+            loadBitmapFromPath(path, maxDim)
+        }
+
+    /**
+     * Copies/normalizes an accepted camera photo from temporary cache into persistent
+     * filesDir/attachments so cache eviction cannot delete an active edit source image.
+     */
+    suspend fun persistCameraPhotoForEditing(
+        context: Context,
+        sourcePath: String,
+        maxDim: Int = 1440,
+        jpegQuality: Int = 88
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!isValidNonEmptyImageFile(sourcePath)) {
+                throw IllegalStateException("Captured photo file is missing or empty.")
+            }
+            val bitmap = loadBitmapFromPath(sourcePath, maxDim = maxDim)
+                ?: throw IllegalStateException("Could not decode the captured photo.")
+            try {
+                val dir = File(context.filesDir, "attachments").apply { mkdirs() }
+                val dest = File(dir, "cam_edit_${System.currentTimeMillis()}.jpg")
+                FileOutputStream(dest).use { out ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)) {
+                        throw IllegalStateException("Failed to save photo for editing.")
+                    }
+                }
+                if (dest.length() <= 0L) {
+                    dest.delete()
+                    throw IllegalStateException("Saved photo file was empty.")
+                }
+                dest
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
         }
     }
 
@@ -277,16 +362,82 @@ object FileAttachmentHelper {
         return outFile
     }
 
+    private fun computeInSampleSize(rawWidth: Int, rawHeight: Int, maxDim: Int): Int {
+        var sample = 1
+        val safeMax = maxDim.coerceAtLeast(128)
+        while (rawWidth / sample > safeMax || rawHeight / sample > safeMax) {
+            sample *= 2
+        }
+        return sample
+    }
+
+    private fun decodeFileWithOomFallback(path: String, initialSample: Int, maxDim: Int): Bitmap? {
+        var sample = initialSample.coerceAtLeast(1)
+        val attempts = listOf(
+            sample to Bitmap.Config.ARGB_8888,
+            sample to Bitmap.Config.RGB_565,
+            (sample * 2) to Bitmap.Config.RGB_565,
+            (sample * 4) to Bitmap.Config.RGB_565
+        )
+        for ((s, config) in attempts) {
+            try {
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = s.coerceAtLeast(1)
+                    inPreferredConfig = config
+                }
+                val bmp = BitmapFactory.decodeFile(path, opts)
+                if (bmp != null) return bmp
+            } catch (_: OutOfMemoryError) {
+                // Retry with higher subsampling and lower-memory pixel format
+            }
+        }
+        return null
+    }
+
+    private fun scaleDownIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {
+        val largest = maxOf(bitmap.width, bitmap.height)
+        if (largest <= maxDim || maxDim <= 0) return bitmap
+        val ratio = maxDim.toFloat() / largest.toFloat()
+        val targetW = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+        val targetH = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+        return try {
+            val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            if (scaled !== bitmap && !bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+            scaled
+        } catch (_: OutOfMemoryError) {
+            bitmap
+        }
+    }
+
     private fun decodeScaledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
-        var sample = 1
-        while (boundsOpts.outWidth / sample > maxDim || boundsOpts.outHeight / sample > maxDim) {
-            sample *= 2
-        }
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+        val sample = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxDim)
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
-        return applyExifOrientation(bytes, decoded)
+        val rotated = applyExifOrientation(bytes, decoded)
+        if (rotated !== decoded && !decoded.isRecycled) {
+            decoded.recycle()
+        }
+        return scaleDownIfNeeded(rotated, maxDim)
+    }
+
+    private fun applyExifOrientationFromPath(path: String, bitmap: Bitmap): Bitmap {
+        return try {
+            val exif = ExifInterface(path)
+            applyMatrixForExifOrientation(
+                orientation = exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                ),
+                bitmap = bitmap
+            )
+        } catch (_: Exception) {
+            bitmap
+        }
     }
 
     private fun applyExifOrientation(bytes: ByteArray, bitmap: Bitmap): Bitmap {
@@ -296,21 +447,31 @@ object FileAttachmentHelper {
             } else {
                 return bitmap
             }
-            val orientation = exif.getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL
+            applyMatrixForExifOrientation(
+                orientation = exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                ),
+                bitmap = bitmap
             )
-            val matrix = Matrix()
-            when (orientation) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
-                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
-                else -> return bitmap
-            }
-            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         } catch (_: Exception) {
+            bitmap
+        }
+    }
+
+    private fun applyMatrixForExifOrientation(orientation: Int, bitmap: Bitmap): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            else -> return bitmap
+        }
+        return try {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        } catch (_: OutOfMemoryError) {
             bitmap
         }
     }

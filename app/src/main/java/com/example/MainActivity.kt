@@ -116,6 +116,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val viewModel: MainViewModel = viewModel()
+            if (savedInstanceState != null) {
+                viewModel.suppressSplashOnRestore()
+            }
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 
             val strings = remember(settings.uiLanguage) { appStringsFor(settings.uiLanguage) }
@@ -158,9 +161,15 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
     val providers by viewModel.providers.collectAsStateWithLifecycle()
     val testingProviderId by viewModel.testingProviderId.collectAsStateWithLifecycle()
     val imageStudioState by viewModel.imageStudioState.collectAsStateWithLifecycle()
+    val imageStudioTab by viewModel.imageStudioTab.collectAsStateWithLifecycle()
+    val imageStudioPrompt by viewModel.imageStudioPrompt.collectAsStateWithLifecycle()
     val generatedImages by viewModel.generatedImages.collectAsStateWithLifecycle()
     val imageEditBitmap by viewModel.imageEditBitmap.collectAsStateWithLifecycle()
     val imageEditLabel by viewModel.imageEditLabel.collectAsStateWithLifecycle()
+    val capturedPreviewBitmap by viewModel.capturedPreviewBitmap.collectAsStateWithLifecycle()
+    val capturedPreviewPath by viewModel.capturedPreviewPath.collectAsStateWithLifecycle()
+    val isDecodingCameraPhoto by viewModel.isDecodingCameraPhoto.collectAsStateWithLifecycle()
+    val isCameraLaunchInFlight by viewModel.isCameraLaunchInFlight.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val connectionStatus by viewModel.connectionStatus.collectAsStateWithLifecycle()
     val orbState by viewModel.orbState.collectAsStateWithLifecycle()
@@ -415,13 +424,26 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
 
                         AppDestination.IMAGE_STUDIO -> ImageStudioScreen(
                             uiState = imageStudioState,
+                            selectedTab = imageStudioTab,
+                            prompt = imageStudioPrompt,
                             gallery = generatedImages,
                             activeProvider = activeProvider,
                             editSourceBitmap = imageEditBitmap,
                             editSourceLabel = imageEditLabel,
+                            capturedPreviewBitmap = capturedPreviewBitmap,
+                            capturedPreviewPath = capturedPreviewPath,
+                            isDecodingCameraPhoto = isDecodingCameraPhoto,
+                            isCameraLaunchInFlight = isCameraLaunchInFlight,
                             showMenuButton = true,
                             onOpenMenu = openMenu,
                             onBack = { viewModel.navigateTo(AppDestination.CHAT) },
+                            onSelectTab = viewModel::setImageStudioTab,
+                            onPromptChange = viewModel::updateImageStudioPrompt,
+                            onBeginCameraCapture = viewModel::beginCameraCapture,
+                            onCameraLaunchFailed = viewModel::onCameraLaunchFailed,
+                            onCameraCaptureResult = viewModel::onCameraCaptureResult,
+                            onAcceptCapturedPhoto = viewModel::acceptCapturedPhoto,
+                            onDiscardCapturedPhoto = viewModel::discardCapturedPhoto,
                             onPickEditImage = viewModel::setImageEditSource,
                             onSetEditImageFromFile = viewModel::setImageEditSourceFromFile,
                             onClearEditImage = viewModel::clearImageEditSource,

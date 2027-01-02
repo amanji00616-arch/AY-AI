@@ -257,6 +257,54 @@ class AppPrefs(context: Context) {
         return true
     }
 
+    // Image Studio camera/edit session recovery (written synchronously before leaving app for camera)
+    var pendingCameraPath: String
+        get() = prefs.getString(KEY_PENDING_CAMERA_PATH, "").orEmpty()
+        set(value) { prefs.edit().putString(KEY_PENDING_CAMERA_PATH, value).commit() }
+
+    var pendingCameraActive: Boolean
+        get() = prefs.getBoolean(KEY_PENDING_CAMERA_ACTIVE, false)
+        set(value) { prefs.edit().putBoolean(KEY_PENDING_CAMERA_ACTIVE, value).commit() }
+
+    var capturedPreviewPath: String
+        get() = prefs.getString(KEY_CAPTURED_PREVIEW_PATH, "").orEmpty()
+        set(value) { prefs.edit().putString(KEY_CAPTURED_PREVIEW_PATH, value).commit() }
+
+    var imageEditSourcePath: String
+        get() = prefs.getString(KEY_IMAGE_EDIT_SOURCE_PATH, "").orEmpty()
+        set(value) { prefs.edit().putString(KEY_IMAGE_EDIT_SOURCE_PATH, value).commit() }
+
+    var imageEditSourceLabel: String
+        get() = prefs.getString(KEY_IMAGE_EDIT_SOURCE_LABEL, "").orEmpty()
+        set(value) { prefs.edit().putString(KEY_IMAGE_EDIT_SOURCE_LABEL, value).commit() }
+
+    var imageStudioTab: Int
+        get() = prefs.getInt(KEY_IMAGE_STUDIO_TAB, 0).coerceIn(0, 1)
+        set(value) { prefs.edit().putInt(KEY_IMAGE_STUDIO_TAB, value.coerceIn(0, 1)).commit() }
+
+    var imageStudioPrompt: String
+        get() = prefs.getString(KEY_IMAGE_STUDIO_PROMPT, "").orEmpty()
+        set(value) { prefs.edit().putString(KEY_IMAGE_STUDIO_PROMPT, value).apply() }
+
+    fun clearPendingCameraSession() {
+        prefs.edit()
+            .remove(KEY_PENDING_CAMERA_PATH)
+            .putBoolean(KEY_PENDING_CAMERA_ACTIVE, false)
+            .commit()
+    }
+
+    fun clearImageStudioSession() {
+        prefs.edit()
+            .remove(KEY_PENDING_CAMERA_PATH)
+            .putBoolean(KEY_PENDING_CAMERA_ACTIVE, false)
+            .remove(KEY_CAPTURED_PREVIEW_PATH)
+            .remove(KEY_IMAGE_EDIT_SOURCE_PATH)
+            .remove(KEY_IMAGE_EDIT_SOURCE_LABEL)
+            .remove(KEY_IMAGE_STUDIO_TAB)
+            .remove(KEY_IMAGE_STUDIO_PROMPT)
+            .commit()
+    }
+
     fun clearAllSecretsAndSettings() {
         prefs.edit().clear().apply()
     }
@@ -298,5 +346,12 @@ class AppPrefs(context: Context) {
         private const val KEY_AUTO_SPEAK = "auto_speak_enabled"
         private const val KEY_CONTINUOUS_LIVE_VOICE = "continuous_live_voice_enabled"
         private const val KEY_VOICE_GENDER = "voice_gender"
+        private const val KEY_PENDING_CAMERA_PATH = "img_pending_camera_path"
+        private const val KEY_PENDING_CAMERA_ACTIVE = "img_pending_camera_active"
+        private const val KEY_CAPTURED_PREVIEW_PATH = "img_captured_preview_path"
+        private const val KEY_IMAGE_EDIT_SOURCE_PATH = "img_edit_source_path"
+        private const val KEY_IMAGE_EDIT_SOURCE_LABEL = "img_edit_source_label"
+        private const val KEY_IMAGE_STUDIO_TAB = "img_studio_tab"
+        private const val KEY_IMAGE_STUDIO_PROMPT = "img_studio_prompt"
     }
 }

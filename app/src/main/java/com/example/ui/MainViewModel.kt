@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppAccentColor
 import com.example.core.AppFontScale
@@ -52,6 +53,7 @@ import com.example.data.voice.VoiceUiState
 import com.example.ui.components.OrbState
 import com.example.ui.components.resolveOrbState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -68,6 +70,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class LiveVoicePhase(val label: String) {
     READY_NEXT("Ready for next message"),
@@ -102,7 +105,12 @@ sealed interface ImageStudioUiState {
     data class Error(
         val errorType: ImageStudioErrorType = ImageStudioErrorType.GENERATION_FAILED,
         val message: String,
-        val isEdit: Boolean = false
+        val isEdit: Boolean = false,
+        val isZeroQuota: Boolean = false,
+        val isRetryable: Boolean = !isZeroQuota &&
+            errorType != ImageStudioErrorType.INVALID_API_KEY &&
+            errorType != ImageStudioErrorType.UNSUPPORTED_MODEL &&
+            errorType != ImageStudioErrorType.CAMERA_PERMISSION_DENIED
     ) : ImageStudioUiState
 }
 
@@ -146,9 +154,21 @@ data class SettingsSnapshot(
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+class MainViewModel(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle
+) : AndroidViewModel(application) {
     companion object {
         private const val TAG = "MainViewModel"
+        private const val KEY_DEST = "nav_destination"
+        private const val KEY_SPLASH_SHOWN = "splash_shown"
+        private const val KEY_IMG_TAB = "img_studio_tab"
+        private const val KEY_IMG_PROMPT = "img_studio_prompt"
+        private const val KEY_PENDING_CAM_PATH = "img_pending_cam_path"
+        private const val KEY_PENDING_CAM_ACTIVE = "img_pending_cam_active"
+        private const val KEY_CAPTURED_PREVIEW_PATH = "img_captured_preview_path"
+        private const val KEY_EDIT_SOURCE_PATH = "img_edit_source_path"
+        private const val KEY_EDIT_SOURCE_LABEL = "img_edit_source_label"
     }
 
     private val prefs = AppPrefs(application)
@@ -158,10 +178,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val networkMonitor = NetworkMonitor(application)
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
 
-    private val _showSplash = MutableStateFlow(true)
+    private val restoredPreviewPath: String =
+        (savedStateHandle.get<String>(KEY_CAPTURED_PREVIEW_PATH).orEmpty())
+            .ifBlank { prefs.capturedPreviewPath }
+    private val restoredPendingCamPath: String =
+        (savedStateHandle.get<String>(KEY_PENDING_CAM_PATH).orEmpty())
+            .ifBlank { prefs.pendingCameraPath }
+    private val restoredPendingCamActive: Boolean =
+        savedStateHandle.get<Boolean>(KEY_PENDING_CAM_ACTIVE) == true || prefs.pendingCameraActive
+    private val hasRecoverableCameraSession: Boolean =
+        restoredPendingCamActive || FileAttachmentHelper.isValidNonEmptyImageFile(restoredPreviewPath)
+
+    private val _showSplash = MutableStateFlow(
+        !(savedStateHandle.get<Boolean>(KEY_SPLASH_SHOWN) == true || hasRecoverableCameraSession)
+    )
     val showSplash: StateFlow<Boolean> = _showSplash.asStateFlow()
 
-    private val _destination = MutableStateFlow(AppDestination.HOME)
+    private val _destination = MutableStateFlow(
+        when {
+            hasRecoverableCameraSession -> AppDestination.IMAGE_STUDIO
+            else -> savedStateHandle.get<String>(KEY_DEST)
+                ?.let { name -> AppDestination.entries.firstOrNull { it.name == name } }
+                ?: AppDestination.HOME
+        }
+    )
     val destination: StateFlow<AppDestination> = _destination.asStateFlow()
 
     private val _toolsInitialTab = MutableStateFlow(0)
@@ -224,11 +264,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _imageStudioState = MutableStateFlow<ImageStudioUiState>(ImageStudioUiState.Idle)
     val imageStudioState: StateFlow<ImageStudioUiState> = _imageStudioState.asStateFlow()
 
+    private val _imageStudioTab = MutableStateFlow(
+        when {
+            hasRecoverableCameraSession -> 1
+            else -> (savedStateHandle.get<Int>(KEY_IMG_TAB) ?: prefs.imageStudioTab).coerceIn(0, 1)
+        }
+    )
+    val imageStudioTab: StateFlow<Int> = _imageStudioTab.asStateFlow()
+
+    private val _imageStudioPrompt = MutableStateFlow(
+        (savedStateHandle.get<String>(KEY_IMG_PROMPT).orEmpty()).ifBlank { prefs.imageStudioPrompt }
+    )
+    val imageStudioPrompt: StateFlow<String> = _imageStudioPrompt.asStateFlow()
+
     private val _imageEditBitmap = MutableStateFlow<Bitmap?>(null)
     val imageEditBitmap: StateFlow<Bitmap?> = _imageEditBitmap.asStateFlow()
 
-    private val _imageEditLabel = MutableStateFlow("")
+    private val _imageEditLabel = MutableStateFlow(
+        (savedStateHandle.get<String>(KEY_EDIT_SOURCE_LABEL).orEmpty()).ifBlank { prefs.imageEditSourceLabel }
+    )
     val imageEditLabel: StateFlow<String> = _imageEditLabel.asStateFlow()
+
+    private val _capturedPreviewPath = MutableStateFlow(restoredPreviewPath.ifBlank { null })
+    val capturedPreviewPath: StateFlow<String?> = _capturedPreviewPath.asStateFlow()
+
+    private val _capturedPreviewBitmap = MutableStateFlow<Bitmap?>(null)
+    val capturedPreviewBitmap: StateFlow<Bitmap?> = _capturedPreviewBitmap.asStateFlow()
+
+    private val _isDecodingCameraPhoto = MutableStateFlow(false)
+    val isDecodingCameraPhoto: StateFlow<Boolean> = _isDecodingCameraPhoto.asStateFlow()
+
+    private val _isCameraLaunchInFlight = MutableStateFlow(false)
+    val isCameraLaunchInFlight: StateFlow<Boolean> = _isCameraLaunchInFlight.asStateFlow()
 
     private var lastImagePrompt: String = ""
     private var lastImageWasEdit: Boolean = false
@@ -337,11 +404,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 slotMappings = prefs.getAllVoiceSlotMappings()
             )
             refreshSavedFiles()
+            recoverImageStudioMediaAsync()
         }
+    }
+
+    fun suppressSplashOnRestore() {
+        _showSplash.value = false
+        savedStateHandle[KEY_SPLASH_SHOWN] = true
     }
 
     fun dismissSplash() {
         _showSplash.value = false
+        savedStateHandle[KEY_SPLASH_SHOWN] = true
     }
 
     fun navigateTo(dest: AppDestination) {
@@ -349,6 +423,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             exitLiveVoiceMode()
         }
         _destination.value = dest
+        savedStateHandle[KEY_DEST] = dest.name
     }
 
     fun updateSearchQuery(query: String) {
@@ -1457,18 +1532,200 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _activeConversationId.value = null
             _pendingAttachment.value = null
             _imageStudioState.value = ImageStudioUiState.Idle
+            clearImageEditSource()
+            discardCapturedPhoto(forRetake = false)
+            prefs.clearImageStudioSession()
             refreshSettings()
             emitToast("All local chats, memories, and saved keys erased")
         }
     }
 
     // Image Studio
+    fun setImageStudioTab(tab: Int) {
+        val safe = tab.coerceIn(0, 1)
+        _imageStudioTab.value = safe
+        savedStateHandle[KEY_IMG_TAB] = safe
+        prefs.imageStudioTab = safe
+    }
+
+    fun updateImageStudioPrompt(prompt: String) {
+        _imageStudioPrompt.value = prompt
+        savedStateHandle[KEY_IMG_PROMPT] = prompt
+        prefs.imageStudioPrompt = prompt
+    }
+
+    fun beginCameraCapture(filePath: String) {
+        if (filePath.isBlank()) return
+        suppressSplashOnRestore()
+        _isCameraLaunchInFlight.value = true
+        _destination.value = AppDestination.IMAGE_STUDIO
+        savedStateHandle[KEY_DEST] = AppDestination.IMAGE_STUDIO.name
+        savedStateHandle[KEY_PENDING_CAM_PATH] = filePath
+        savedStateHandle[KEY_PENDING_CAM_ACTIVE] = true
+        prefs.pendingCameraPath = filePath
+        prefs.pendingCameraActive = true
+    }
+
+    fun onCameraLaunchFailed() {
+        val path = savedStateHandle.get<String>(KEY_PENDING_CAM_PATH).orEmpty().ifBlank { prefs.pendingCameraPath }
+        _isCameraLaunchInFlight.value = false
+        clearPendingCameraState()
+        FileAttachmentHelper.safeDeleteTempFile(getApplication(), path)
+    }
+
+    fun onCameraCaptureResult(success: Boolean) {
+        suppressSplashOnRestore()
+        _isCameraLaunchInFlight.value = false
+        val path = savedStateHandle.get<String>(KEY_PENDING_CAM_PATH).orEmpty()
+            .ifBlank { prefs.pendingCameraPath }
+            .ifBlank { restoredPendingCamPath }
+
+        if (!success) {
+            clearPendingCameraState()
+            // Avoid deleting a file if recovery already promoted it to preview
+            if (_capturedPreviewPath.value != path) {
+                FileAttachmentHelper.safeDeleteTempFile(getApplication(), path)
+            }
+            return
+        }
+
+        if (!FileAttachmentHelper.isValidNonEmptyImageFile(path)) {
+            clearPendingCameraState()
+            emitToast("Could not load captured photo. Please try again.")
+            return
+        }
+
+        loadCapturedPreviewAsync(path, clearPending = true)
+    }
+
+    fun acceptCapturedPhoto() {
+        val tempPath = _capturedPreviewPath.value
+            ?: savedStateHandle.get<String>(KEY_CAPTURED_PREVIEW_PATH)
+            ?: prefs.capturedPreviewPath
+        if (tempPath.isBlank()) return
+
+        viewModelScope.launch {
+            _isDecodingCameraPhoto.value = true
+            try {
+                val persisted = FileAttachmentHelper.persistCameraPhotoForEditing(getApplication(), tempPath)
+                persisted.onSuccess { permanentFile ->
+                    val bmp = FileAttachmentHelper.loadBitmapFromPathAsync(permanentFile.absolutePath)
+                    if (bmp != null) {
+                        _imageEditBitmap.value = bmp
+                        _imageEditLabel.value = "Camera photo"
+                        savedStateHandle[KEY_EDIT_SOURCE_PATH] = permanentFile.absolutePath
+                        savedStateHandle[KEY_EDIT_SOURCE_LABEL] = "Camera photo"
+                        prefs.imageEditSourcePath = permanentFile.absolutePath
+                        prefs.imageEditSourceLabel = "Camera photo"
+                        setImageStudioTab(1)
+                        clearCapturedPreviewState()
+                        // Remove temp cache file only AFTER permanent copy succeeded
+                        if (tempPath != permanentFile.absolutePath) {
+                            FileAttachmentHelper.safeDeleteTempFile(getApplication(), tempPath)
+                        }
+                    } else {
+                        emitToast("Could not load saved photo for editing.")
+                    }
+                }.onFailure { err ->
+                    emitToast(err.localizedMessage ?: "Could not save captured photo.")
+                }
+            } finally {
+                _isDecodingCameraPhoto.value = false
+            }
+        }
+    }
+
+    fun discardCapturedPhoto(forRetake: Boolean = false) {
+        val tempPath = _capturedPreviewPath.value
+        clearCapturedPreviewState()
+        if (!tempPath.isNullOrBlank()) {
+            FileAttachmentHelper.safeDeleteTempFile(getApplication(), tempPath)
+        }
+        if (forRetake) {
+            setImageStudioTab(1)
+        }
+    }
+
+    private fun clearPendingCameraState() {
+        savedStateHandle[KEY_PENDING_CAM_PATH] = ""
+        savedStateHandle[KEY_PENDING_CAM_ACTIVE] = false
+        prefs.clearPendingCameraSession()
+    }
+
+    private fun clearCapturedPreviewState() {
+        _capturedPreviewBitmap.value = null
+        _capturedPreviewPath.value = null
+        savedStateHandle[KEY_CAPTURED_PREVIEW_PATH] = ""
+        prefs.capturedPreviewPath = ""
+    }
+
+    private fun loadCapturedPreviewAsync(path: String, clearPending: Boolean) {
+        viewModelScope.launch {
+            _isDecodingCameraPhoto.value = true
+            try {
+                val bmp = FileAttachmentHelper.loadBitmapFromPathAsync(path)
+                if (clearPending) clearPendingCameraState()
+                if (bmp != null) {
+                    _capturedPreviewPath.value = path
+                    _capturedPreviewBitmap.value = bmp
+                    savedStateHandle[KEY_CAPTURED_PREVIEW_PATH] = path
+                    prefs.capturedPreviewPath = path
+                    setImageStudioTab(1)
+                    _destination.value = AppDestination.IMAGE_STUDIO
+                    savedStateHandle[KEY_DEST] = AppDestination.IMAGE_STUDIO.name
+                } else {
+                    FileAttachmentHelper.safeDeleteTempFile(getApplication(), path)
+                    emitToast("Could not decode the captured photo. Please try again.")
+                }
+            } finally {
+                _isDecodingCameraPhoto.value = false
+            }
+        }
+    }
+
+    private fun recoverImageStudioMediaAsync() {
+        // Recover active edit source photo across rotation/process death
+        val savedEditPath = savedStateHandle.get<String>(KEY_EDIT_SOURCE_PATH).orEmpty()
+            .ifBlank { prefs.imageEditSourcePath }
+        val savedEditLabel = savedStateHandle.get<String>(KEY_EDIT_SOURCE_LABEL).orEmpty()
+            .ifBlank { prefs.imageEditSourceLabel }
+            .ifBlank { "Photo" }
+        if (_imageEditBitmap.value == null && FileAttachmentHelper.isValidNonEmptyImageFile(savedEditPath)) {
+            viewModelScope.launch {
+                val bmp = FileAttachmentHelper.loadBitmapFromPathAsync(savedEditPath)
+                if (bmp != null) {
+                    _imageEditBitmap.value = bmp
+                    _imageEditLabel.value = savedEditLabel
+                }
+            }
+        }
+
+        // Recover unaccepted captured preview photo across rotation/process death
+        val previewPath = _capturedPreviewPath.value
+        if (_capturedPreviewBitmap.value == null && FileAttachmentHelper.isValidNonEmptyImageFile(previewPath)) {
+            loadCapturedPreviewAsync(previewPath!!, clearPending = false)
+            return
+        }
+
+        // If process was killed while Camera app was open and callback didn't fire yet, check valid file
+        if (restoredPendingCamActive && FileAttachmentHelper.isValidNonEmptyImageFile(restoredPendingCamPath)) {
+            loadCapturedPreviewAsync(restoredPendingCamPath, clearPending = true)
+        } else if (restoredPendingCamActive && restoredPendingCamPath.isNotBlank() && !FileAttachmentHelper.isValidNonEmptyImageFile(restoredPendingCamPath)) {
+            clearPendingCameraState()
+        }
+    }
+
     fun setImageEditSource(uri: Uri) {
         viewModelScope.launch {
             FileAttachmentHelper.loadImageFromUri(getApplication(), uri)
                 .onSuccess {
                     _imageEditBitmap.value = it.payload.bitmap
                     _imageEditLabel.value = it.name
+                    savedStateHandle[KEY_EDIT_SOURCE_PATH] = it.localPath
+                    savedStateHandle[KEY_EDIT_SOURCE_LABEL] = it.name
+                    prefs.imageEditSourcePath = it.localPath
+                    prefs.imageEditSourceLabel = it.name
+                    setImageStudioTab(1)
                 }
                 .onFailure {
                     emitToast(it.localizedMessage ?: "Failed to load reference image")
@@ -1478,10 +1735,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setImageEditSourceFromFile(path: String, label: String = "Photo") {
         viewModelScope.launch {
-            val bmp = FileAttachmentHelper.loadBitmapFromPath(path)
+            val bmp = FileAttachmentHelper.loadBitmapFromPathAsync(path)
             if (bmp != null) {
                 _imageEditBitmap.value = bmp
                 _imageEditLabel.value = label
+                savedStateHandle[KEY_EDIT_SOURCE_PATH] = path
+                savedStateHandle[KEY_EDIT_SOURCE_LABEL] = label
+                prefs.imageEditSourcePath = path
+                prefs.imageEditSourceLabel = label
+                setImageStudioTab(1)
             } else {
                 emitToast("Unable to load selected photo.")
             }
@@ -1491,9 +1753,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearImageEditSource() {
         _imageEditBitmap.value = null
         _imageEditLabel.value = ""
+        savedStateHandle[KEY_EDIT_SOURCE_PATH] = ""
+        savedStateHandle[KEY_EDIT_SOURCE_LABEL] = ""
+        prefs.imageEditSourcePath = ""
+        prefs.imageEditSourceLabel = ""
     }
 
     fun retryLastImageAction() {
+        val currentErr = _imageStudioState.value as? ImageStudioUiState.Error
+        if (currentErr != null && (currentErr.isZeroQuota || !currentErr.isRetryable)) {
+            emitToast("Quota or configuration issue — open API Settings instead of retrying.")
+            return
+        }
         if (lastImagePrompt.isNotBlank()) {
             generateImage(lastImagePrompt, isEditMode = lastImageWasEdit)
         }
@@ -1527,25 +1798,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _imageStudioState.value = ImageStudioUiState.Error(
                     errorType = ImageStudioErrorType.NETWORK_ERROR,
                     message = "The request timed out after 60 seconds. Check your connection and try again.",
-                    isEdit = isEditMode
+                    isEdit = isEditMode,
+                    isZeroQuota = false,
+                    isRetryable = true
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ImageStudioException) {
-                Log.e(TAG, "Image Studio error [${e.errorType}]", e)
+                Log.e(TAG, "Image Studio error [${e.errorType}, zeroQuota=${e.isZeroQuota}]", e)
                 _imageStudioState.value = ImageStudioUiState.Error(
                     errorType = e.errorType,
                     message = e.message,
-                    isEdit = isEditMode
+                    isEdit = isEditMode,
+                    isZeroQuota = e.isZeroQuota,
+                    isRetryable = e.isRetryable
                 )
             } catch (e: Exception) {
                 Log.e(TAG, "Image generation failed", e)
                 val errorType = classifyImageError(e.localizedMessage, isEdit = isEditMode)
+                val zeroQuota = errorType == ImageStudioErrorType.INSUFFICIENT_QUOTA &&
+                    com.example.data.ai.isZeroQuotaError(e.localizedMessage)
                 _imageStudioState.value = ImageStudioUiState.Error(
                     errorType = errorType,
                     message = e.localizedMessage?.ifBlank { null }
                         ?: if (isEditMode) "Image editing failed. Please try again." else "Image generation failed. Please try again.",
-                    isEdit = isEditMode
+                    isEdit = isEditMode,
+                    isZeroQuota = zeroQuota,
+                    isRetryable = errorType != ImageStudioErrorType.INSUFFICIENT_QUOTA &&
+                        errorType != ImageStudioErrorType.INVALID_API_KEY &&
+                        errorType != ImageStudioErrorType.UNSUPPORTED_MODEL &&
+                        !zeroQuota
                 )
             }
         }

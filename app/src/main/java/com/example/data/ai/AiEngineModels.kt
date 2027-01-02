@@ -68,6 +68,10 @@ enum class ImageStudioErrorType {
 class ImageStudioException(
     val errorType: ImageStudioErrorType,
     override val message: String,
+    val isZeroQuota: Boolean = false,
+    val isRetryable: Boolean = !isZeroQuota && errorType != ImageStudioErrorType.INVALID_API_KEY &&
+        errorType != ImageStudioErrorType.UNSUPPORTED_MODEL &&
+        errorType != ImageStudioErrorType.CAMERA_PERMISSION_DENIED,
     cause: Throwable? = null
 ) : IllegalStateException(message, cause)
 
@@ -95,6 +99,23 @@ fun isLikelyTextOnlyImageModel(modelId: String): Boolean {
         m.startsWith("claude") ||
         m.startsWith("mistral") ||
         m.startsWith("deepseek")
+}
+
+fun isZeroQuotaError(rawMessage: String?): Boolean {
+    val msg = rawMessage.orEmpty().lowercase()
+    if (msg.isBlank()) return false
+    val hasExplicitZeroLimit = "limit: 0" in msg ||
+        "limit=0" in msg ||
+        "limit is 0" in msg ||
+        "limit of 0" in msg ||
+        "quota limit of 0" in msg ||
+        "zero quota" in msg ||
+        "generate_content_free_tier" in msg
+    val hasFreeTierQuota = ("free tier" in msg || "free_tier" in msg) &&
+        ("quota" in msg || "limit" in msg || "0" in msg)
+    val hasBillingRequired = ("resource_exhausted" in msg || "quota" in msg) &&
+        ("billing" in msg || "blaze" in msg || "enable billing" in msg || "quota exceeded for metric" in msg)
+    return hasExplicitZeroLimit || hasFreeTierQuota || hasBillingRequired
 }
 
 fun classifyImageError(

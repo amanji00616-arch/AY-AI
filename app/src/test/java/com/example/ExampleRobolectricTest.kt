@@ -990,4 +990,125 @@ class ExampleRobolectricTest {
     assertEquals("hi-in-x-hib-local", reloaded["hinglish_male"])
     assertEquals("hi-in-x-hic-local", reloaded["hinglish_female"])
   }
+
+  @Test
+  fun `camera session state persists synchronously and clears cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = com.example.core.AppPrefs(context)
+    prefs.clearImageStudioSession()
+
+    assertEquals("", prefs.pendingCameraPath)
+    assertFalse(prefs.pendingCameraActive)
+    assertEquals("", prefs.capturedPreviewPath)
+    assertEquals("", prefs.imageEditSourcePath)
+    assertEquals(0, prefs.imageStudioTab)
+
+    prefs.pendingCameraPath = "/cache/camera_captures/cam_1.jpg"
+    prefs.pendingCameraActive = true
+    prefs.imageStudioTab = 1
+    prefs.imageStudioPrompt = "Improve lighting"
+
+    val reloaded = com.example.core.AppPrefs(context)
+    assertEquals("/cache/camera_captures/cam_1.jpg", reloaded.pendingCameraPath)
+    assertTrue(reloaded.pendingCameraActive)
+    assertEquals(1, reloaded.imageStudioTab)
+    assertEquals("Improve lighting", reloaded.imageStudioPrompt)
+
+    // Clearing pending camera must keep edit source intact
+    reloaded.imageEditSourcePath = "/files/attachments/cam_edit_1.jpg"
+    reloaded.imageEditSourceLabel = "Camera photo"
+    reloaded.clearPendingCameraSession()
+    assertEquals("", reloaded.pendingCameraPath)
+    assertFalse(reloaded.pendingCameraActive)
+    assertEquals("/files/attachments/cam_edit_1.jpg", reloaded.imageEditSourcePath)
+
+    reloaded.clearImageStudioSession()
+    assertEquals("", reloaded.imageEditSourcePath)
+    assertEquals("", reloaded.capturedPreviewPath)
+    assertEquals(0, reloaded.imageStudioTab)
+  }
+
+  @Test
+  fun `file attachment helper validates safely protects attachments and persists camera photos`() {
+    runBlocking {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val helper = com.example.data.files.FileAttachmentHelper
+
+      assertFalse(helper.isValidNonEmptyImageFile(null))
+      assertFalse(helper.isValidNonEmptyImageFile(""))
+      assertFalse(helper.isValidNonEmptyImageFile("/does/not/exist.jpg"))
+
+      val tempFile = helper.createCameraCaptureFile(context)
+      tempFile.writeBytes(ByteArray(0))
+      assertFalse(helper.isValidNonEmptyImageFile(tempFile.absolutePath))
+
+      // Write a real JPEG into temp capture dir
+      val bmp = android.graphics.Bitmap.createBitmap(400, 300, android.graphics.Bitmap.Config.ARGB_8888)
+      try {
+        bmp.eraseColor(android.graphics.Color.BLUE)
+        java.io.FileOutputStream(tempFile).use { out ->
+          bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+        }
+        assertTrue(helper.isValidNonEmptyImageFile(tempFile.absolutePath))
+
+        // Downscaling decode must honor maxDim
+        val scaled = helper.loadBitmapFromPath(tempFile.absolutePath, maxDim = 160)
+        assertTrue(scaled != null && maxOf(scaled.width, scaled.height) <= 160)
+        scaled?.recycle()
+
+        // Persist accepted camera photo into filesDir/attachments
+        val persisted = helper.persistCameraPhotoForEditing(context, tempFile.absolutePath, maxDim = 320).getOrThrow()
+        assertTrue(persisted.exists())
+        assertTrue(persisted.length() > 0L)
+        assertTrue(persisted.parentFile?.name == "attachments")
+
+        // safeDeleteTempFile MUST delete cacheDir/camera_captures file, NEVER filesDir/attachments file!
+        helper.safeDeleteTempFile(context, persisted.absolutePath)
+        assertTrue("Accepted attachment photo must never be deleted by safeDeleteTempFile", persisted.exists())
+
+        helper.safeDeleteTempFile(context, tempFile.absolutePath)
+        assertFalse("Temp camera capture file should be cleaned up", tempFile.exists())
+
+        persisted.delete()
+      } finally {
+        if (!bmp.isRecycled) bmp.recycle()
+      }
+    }
+  }
+
+  @Test
+  fun `zero quota detection flags free tier limit 0 accurately and marks error non retryable`() {
+    assertTrue(com.example.data.ai.isZeroQuotaError("Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-nano-banana-2.1"))
+    assertTrue(com.example.data.ai.isZeroQuotaError("Free Tier quota limit of 0"))
+    assertTrue(com.example.data.ai.isZeroQuotaError("RESOURCE_EXHAUSTED: please enable billing on Blaze plan"))
+    assertFalse(com.example.data.ai.isZeroQuotaError("Connection timed out after 60 seconds"))
+    assertFalse(com.example.data.ai.isZeroQuotaError("Invalid API key provided (HTTP 401)"))
+
+    val zeroQuotaState = com.example.ui.ImageStudioUiState.Error(
+      errorType = com.example.data.ai.ImageStudioErrorType.INSUFFICIENT_QUOTA,
+      message = "Free Tier quota limit of 0",
+      isZeroQuota = true
+    )
+    assertFalse(zeroQuotaState.isRetryable)
+
+    val networkState = com.example.ui.ImageStudioUiState.Error(
+      errorType = com.example.data.ai.ImageStudioErrorType.NETWORK_ERROR,
+      message = "Timed out"
+    )
+    assertTrue(networkState.isRetryable)
+
+    val authState = com.example.ui.ImageStudioUiState.Error(
+      errorType = com.example.data.ai.ImageStudioErrorType.INVALID_API_KEY,
+      message = "Bad key"
+    )
+    assertFalse(authState.isRetryable)
+
+    val exc = com.example.data.ai.ImageStudioException(
+      errorType = com.example.data.ai.ImageStudioErrorType.INSUFFICIENT_QUOTA,
+      message = "limit: 0",
+      isZeroQuota = true
+    )
+    assertTrue(exc.isZeroQuota)
+    assertFalse(exc.isRetryable)
+  }
 }

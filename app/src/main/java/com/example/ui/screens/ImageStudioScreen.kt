@@ -64,7 +64,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -107,13 +106,26 @@ private val QUICK_EDIT_PROMPTS = listOf(
 @Composable
 fun ImageStudioScreen(
     uiState: ImageStudioUiState,
+    selectedTab: Int,
+    prompt: String,
     gallery: List<GeneratedImageEntity>,
     activeProvider: ApiProviderEntity?,
     editSourceBitmap: Bitmap?,
     editSourceLabel: String,
+    capturedPreviewBitmap: Bitmap?,
+    capturedPreviewPath: String?,
+    isDecodingCameraPhoto: Boolean,
+    isCameraLaunchInFlight: Boolean,
     showMenuButton: Boolean,
     onOpenMenu: () -> Unit,
     onBack: () -> Unit,
+    onSelectTab: (Int) -> Unit,
+    onPromptChange: (String) -> Unit,
+    onBeginCameraCapture: (String) -> Unit,
+    onCameraLaunchFailed: () -> Unit,
+    onCameraCaptureResult: (Boolean) -> Unit,
+    onAcceptCapturedPhoto: () -> Unit,
+    onDiscardCapturedPhoto: (forRetake: Boolean) -> Unit,
     onPickEditImage: (Uri) -> Unit,
     onSetEditImageFromFile: (String, String) -> Unit,
     onClearEditImage: () -> Unit,
@@ -130,20 +142,14 @@ fun ImageStudioScreen(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
 
-    var selectedTab by remember { mutableIntStateOf(if (editSourceBitmap != null) 1 else 0) }
-    var prompt by remember { mutableStateOf("") }
     var cameraPermissionDenied by remember { mutableStateOf(false) }
-
-    var pendingCameraPath by remember { mutableStateOf<String?>(null) }
-    var capturedPreviewPath by remember { mutableStateOf<String?>(null) }
-    var capturedPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewModalItem by remember { mutableStateOf<GeneratedImageEntity?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            selectedTab = 1
+            onSelectTab(1)
             cameraPermissionDenied = false
             onPickEditImage(uri)
         }
@@ -152,28 +158,23 @@ fun ImageStudioScreen(
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val path = pendingCameraPath
-        if (success && !path.isNullOrBlank()) {
-            val bmp = FileAttachmentHelper.loadBitmapFromPath(path)
-            if (bmp != null) {
-                capturedPreviewPath = path
-                capturedPreviewBitmap = bmp
-                selectedTab = 1
-                cameraPermissionDenied = false
-            } else {
-                onToast(strings.cameraUnavailableToast)
-            }
+        if (success) {
+            cameraPermissionDenied = false
         }
+        onCameraCaptureResult(success)
     }
 
     val launchCameraCapture: () -> Unit = {
-        try {
-            val file = FileAttachmentHelper.createCameraCaptureFile(context)
-            pendingCameraPath = file.absolutePath
-            val uri = FileAttachmentHelper.createCameraCaptureUri(context, file)
-            takePictureLauncher.launch(uri)
-        } catch (_: Exception) {
-            onToast(strings.cameraUnavailableToast)
+        if (!isCameraLaunchInFlight && !isDecodingCameraPhoto) {
+            try {
+                val file = FileAttachmentHelper.createCameraCaptureFile(context)
+                onBeginCameraCapture(file.absolutePath)
+                val uri = FileAttachmentHelper.createCameraCaptureUri(context, file)
+                takePictureLauncher.launch(uri)
+            } catch (_: Exception) {
+                onCameraLaunchFailed()
+                onToast(strings.cameraUnavailableToast)
+            }
         }
     }
 
@@ -189,15 +190,17 @@ fun ImageStudioScreen(
     }
 
     val onTakePhotoClick: () -> Unit = {
-        val hasPerm = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasPerm) {
-            cameraPermissionDenied = false
-            launchCameraCapture()
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        if (!isCameraLaunchInFlight && !isDecodingCameraPhoto) {
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                cameraPermissionDenied = false
+                launchCameraCapture()
+            } else {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
         }
     }
 
@@ -280,14 +283,14 @@ fun ImageStudioScreen(
                                 selected = !isEditTab,
                                 testTag = "tab_generate_image",
                                 modifier = Modifier.weight(1f),
-                                onClick = { selectedTab = 0 }
+                                onClick = { onSelectTab(0) }
                             )
                             StudioModeButton(
                                 label = strings.editImageTab,
                                 selected = isEditTab,
                                 testTag = "tab_edit_image",
                                 modifier = Modifier.weight(1f),
-                                onClick = { selectedTab = 1 }
+                                onClick = { onSelectTab(1) }
                             )
                         }
 
@@ -299,6 +302,7 @@ fun ImageStudioScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = onTakePhotoClick,
+                                    enabled = !isCameraLaunchInFlight && !isDecodingCameraPhoto,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
@@ -391,7 +395,7 @@ fun ImageStudioScreen(
                                 items(QUICK_EDIT_PROMPTS) { suggestion ->
                                     FilterChip(
                                         selected = prompt.equals(suggestion, ignoreCase = true),
-                                        onClick = { prompt = suggestion },
+                                        onClick = { onPromptChange(suggestion) },
                                         label = { Text(suggestion, maxLines = 1) }
                                     )
                                 }
@@ -400,7 +404,7 @@ fun ImageStudioScreen(
 
                         OutlinedTextField(
                             value = prompt,
-                            onValueChange = { prompt = it },
+                            onValueChange = onPromptChange,
                             label = { Text(strings.enterYourPrompt) },
                             placeholder = {
                                 if (isEditTab) Text(strings.editPromptHint)
@@ -518,6 +522,11 @@ fun ImageStudioScreen(
                                             style = MaterialTheme.typography.titleSmall,
                                             color = MaterialTheme.colorScheme.onErrorContainer
                                         )
+                                        Text(
+                                            text = "${strings.modelLabel}: ${activeProvider?.imageModelId?.ifBlank { strings.notConfigured } ?: strings.notConfigured}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                        )
                                         Spacer(Modifier.height(4.dp))
                                         Text(
                                             text = uiState.message,
@@ -527,19 +536,39 @@ fun ImageStudioScreen(
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = {
-                                            if (prompt.isNotBlank()) onGenerate(prompt, isEditTab) else onRetry()
-                                        },
-                                        modifier = Modifier.testTag("image_retry_button")
-                                    ) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(strings.tryAgain)
-                                    }
-                                    if (showApiSettingsButton) {
-                                        OutlinedButton(onClick = onOpenApiProviders) {
-                                            Text(strings.manageProvidersButton)
+                                    if (uiState.isZeroQuota || !uiState.isRetryable) {
+                                        if (showApiSettingsButton) {
+                                            Button(
+                                                onClick = onOpenApiProviders,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("open_api_settings_button")
+                                            ) {
+                                                Text(strings.manageProvidersButton)
+                                            }
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = {
+                                                if (prompt.isNotBlank()) onGenerate(prompt, isEditTab) else onRetry()
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("image_retry_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(strings.tryAgain)
+                                        }
+                                        if (showApiSettingsButton) {
+                                            OutlinedButton(
+                                                onClick = onOpenApiProviders,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("open_api_settings_button")
+                                            ) {
+                                                Text(strings.manageProvidersButton)
+                                            }
                                         }
                                     }
                                 }
@@ -553,7 +582,7 @@ fun ImageStudioScreen(
                             isFeatured = true,
                             onPreview = { previewModalItem = uiState.image },
                             onEditAgain = {
-                                selectedTab = 1
+                                onSelectTab(1)
                                 onSetEditImageFromFile(uiState.image.localPath, "Generated image")
                             },
                             onSave = { onSaveToGallery(uiState.image) },
@@ -600,7 +629,7 @@ fun ImageStudioScreen(
                         isFeatured = false,
                         onPreview = { previewModalItem = img },
                         onEditAgain = {
-                            selectedTab = 1
+                            onSelectTab(1)
                             onSetEditImageFromFile(img.localPath, img.prompt.take(28).ifBlank { "Saved image" })
                         },
                         onSave = { onSaveToGallery(img) },
@@ -613,14 +642,37 @@ fun ImageStudioScreen(
         }
     }
 
+    // Off-main-thread decoding / persistence indicator for captured camera photos
+    if (isDecodingCameraPhoto && capturedPreviewBitmap == null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(strings.capturedPhotoPreview) },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(vertical = 8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    Text(
+                        text = "Processing photo safely…",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
     // Captured Photo Preview Dialog with Retake / Use Photo
     val previewBmp = capturedPreviewBitmap
     val previewPath = capturedPreviewPath
     if (previewBmp != null && !previewPath.isNullOrBlank()) {
         AlertDialog(
             onDismissRequest = {
-                capturedPreviewBitmap = null
-                capturedPreviewPath = null
+                if (!isDecodingCameraPhoto) {
+                    onDiscardCapturedPhoto(false)
+                }
             },
             title = { Text(strings.capturedPhotoPreview) },
             text = {
@@ -637,26 +689,26 @@ fun ImageStudioScreen(
             dismissButton = {
                 OutlinedButton(
                     onClick = {
-                        capturedPreviewBitmap = null
-                        capturedPreviewPath = null
+                        onDiscardCapturedPhoto(true)
                         onTakePhotoClick()
                     },
-                    modifier = Modifier.testTag("retake_photo_button")
+                    enabled = !isDecodingCameraPhoto,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("retake_photo_button")
                 ) {
                     Text(strings.retakePhoto)
                 }
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        onSetEditImageFromFile(previewPath, "Camera photo")
-                        capturedPreviewBitmap = null
-                        capturedPreviewPath = null
-                        selectedTab = 1
-                    },
-                    modifier = Modifier.testTag("use_photo_button")
+                    onClick = { onAcceptCapturedPhoto() },
+                    enabled = !isDecodingCameraPhoto,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("use_photo_button")
                 ) {
-                    Text(strings.usePhoto)
+                    Text(if (isDecodingCameraPhoto) "Saving…" else strings.usePhoto)
                 }
             }
         )
@@ -699,7 +751,7 @@ fun ImageStudioScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            selectedTab = 1
+                            onSelectTab(1)
                             onSetEditImageFromFile(item.localPath, item.prompt.take(28).ifBlank { "Saved image" })
                             previewModalItem = null
                         },

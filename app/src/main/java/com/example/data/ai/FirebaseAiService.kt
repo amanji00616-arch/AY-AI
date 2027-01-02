@@ -314,16 +314,29 @@ class FirebaseAiService(
         } catch (e: CancellationException) {
             throw e
         } catch (e: QuotaExceededException) {
+            val zeroQuota = isZeroQuotaError(e.message)
+            val detail = if (zeroQuota) {
+                "Quota unavailable for $resolvedModel: the provider reported a Free Tier quota limit of 0. Retrying will not resolve this until billing/quota is enabled on your Firebase project (Blaze plan) or you switch to another compatible image provider in API Settings."
+            } else {
+                "Quota exceeded for $resolvedModel. Firebase image generation requires the Blaze billing plan with available quota, or you can configure another compatible provider in API Settings."
+            }
             throw ImageStudioException(
                 errorType = ImageStudioErrorType.INSUFFICIENT_QUOTA,
-                message = "Quota exceeded for $resolvedModel. Firebase image generation requires the Blaze billing plan with available quota, or you can configure your own API key in API Settings.",
+                message = detail,
+                isZeroQuota = zeroQuota,
+                isRetryable = false,
                 cause = e
             )
         } catch (e: Exception) {
             val type = classifyImageError(e.message, isEdit = isEdit)
+            val zeroQuota = type == ImageStudioErrorType.INSUFFICIENT_QUOTA && isZeroQuotaError(e.message)
             val detail = when (type) {
                 ImageStudioErrorType.INSUFFICIENT_QUOTA ->
-                    "Insufficient quota or billing not enabled for $resolvedModel. Firebase image generation requires the Blaze plan, or you can add your own API key in API Settings."
+                    if (zeroQuota) {
+                        "Quota unavailable for $resolvedModel: the provider reported a Free Tier quota limit of 0. Retrying will not add quota — enable Blaze billing on Firebase or configure another compatible image provider in API Settings."
+                    } else {
+                        "Insufficient quota or billing not enabled for $resolvedModel. Enable the Blaze plan on Firebase or configure another compatible image provider in API Settings."
+                    }
                 ImageStudioErrorType.UNSUPPORTED_MODEL ->
                     "Model \"$resolvedModel\" is unavailable or does not support image ${if (isEdit) "editing" else "generation"}. Switch to $DEFAULT_IMAGE_MODEL in API Settings."
                 ImageStudioErrorType.INVALID_API_KEY ->
@@ -332,7 +345,15 @@ class FirebaseAiService(
                     "Network connection failed while contacting $resolvedModel. Check your internet connection and tap Try Again."
                 else -> e.localizedMessage ?: "Image ${if (isEdit) "editing" else "generation"} failed on $resolvedModel."
             }
-            throw ImageStudioException(errorType = type, message = detail, cause = e)
+            throw ImageStudioException(
+                errorType = type,
+                message = detail,
+                isZeroQuota = zeroQuota,
+                isRetryable = type == ImageStudioErrorType.NETWORK_ERROR ||
+                    type == ImageStudioErrorType.GENERATION_FAILED ||
+                    type == ImageStudioErrorType.EDIT_FAILED,
+                cause = e
+            )
         }
 
         val imagePart = response.candidates.firstOrNull()
