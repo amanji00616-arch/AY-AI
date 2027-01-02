@@ -18,6 +18,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import androidx.core.content.ContextCompat
+import com.example.core.AssistantLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,7 +30,7 @@ enum class SpeechPlaybackStatus {
 }
 
 enum class VoiceGender(val id: String, val label: String) {
-    FEMALE("female", "Female (Default)"),
+    FEMALE("female", "Female"),
     MALE("male", "Male"),
     AUTO("auto", "Device Default");
 
@@ -38,10 +39,243 @@ enum class VoiceGender(val id: String, val label: String) {
     }
 }
 
+enum class VoiceSlot(
+    val key: String,
+    val label: String,
+    val langKey: String,
+    val genderKey: String
+) {
+    ENGLISH_MALE("en_male", "English Male", "en", "male"),
+    ENGLISH_FEMALE("en_female", "English Female", "en", "female"),
+    HINDI_MALE("hi_male", "Hindi Male", "hi", "male"),
+    HINDI_FEMALE("hi_female", "Hindi Female", "hi", "female"),
+    HINGLISH_MALE("hinglish_male", "Hinglish Male", "hinglish", "male"),
+    HINGLISH_FEMALE("hinglish_female", "Hinglish Female", "hinglish", "female");
+
+    companion object {
+        fun forLanguageAndGender(langKey: String, genderKey: String): VoiceSlot? =
+            entries.firstOrNull { it.langKey == langKey && it.genderKey == genderKey }
+    }
+}
+
+data class VoiceDescriptor(
+    val name: String,
+    val localeTag: String,
+    val language: String,
+    val country: String,
+    val features: Set<String> = emptySet(),
+    val quality: Int = 300,
+    val isNetworkRequired: Boolean = false
+)
+
+data class ResolvedVoiceSlots(
+    val enMale: VoiceDescriptor?,
+    val enFemale: VoiceDescriptor?,
+    val hiMale: VoiceDescriptor?,
+    val hiFemale: VoiceDescriptor?,
+    val hinglishMale: VoiceDescriptor?,
+    val hinglishFemale: VoiceDescriptor?,
+    val activeEnglish: VoiceDescriptor?,
+    val activeHindi: VoiceDescriptor?,
+    val activeHinglish: VoiceDescriptor?,
+    val unavailableNotice: String
+) {
+    fun descriptorFor(slot: VoiceSlot): VoiceDescriptor? = when (slot) {
+        VoiceSlot.ENGLISH_MALE -> enMale
+        VoiceSlot.ENGLISH_FEMALE -> enFemale
+        VoiceSlot.HINDI_MALE -> hiMale
+        VoiceSlot.HINDI_FEMALE -> hiFemale
+        VoiceSlot.HINGLISH_MALE -> hinglishMale
+        VoiceSlot.HINGLISH_FEMALE -> hinglishFemale
+    }
+}
+
+/**
+ * Strict token-based gender classifier for Android TTS voice metadata.
+ * Avoids loose substring matching (e.g. "eng" inside "english" will never match female).
+ */
+fun classifyVoiceGender(
+    name: String,
+    localeTag: String = "",
+    features: Set<String> = emptySet()
+): String {
+    val combined = (name + " " + features.joinToString(" ")).lowercase(Locale.ROOT)
+    val tokens = combined
+        .split(Regex("[-_#.:/\\s]+"))
+        .filter { it.isNotBlank() }
+
+    // 1. Explicit word-token checks take highest priority
+    val explicitFemaleWords = setOf("female", "woman", "girl")
+    val explicitMaleWords = setOf("male", "man", "boy")
+    val hasFemaleWord = tokens.any { it in explicitFemaleWords }
+    val hasMaleWord = tokens.any { it in explicitMaleWords }
+    if (hasFemaleWord && !hasMaleWord) return "female"
+    if (hasMaleWord && !hasFemaleWord) return "male"
+
+    // 2. Check gender markers emitted by some engines (e.g., "-f-", "_m_")
+    if (tokens.contains("f") && !tokens.contains("m")) return "female"
+    if (tokens.contains("m") && !tokens.contains("f")) return "male"
+
+    // 3. Google Cloud / Android TTS Neural2 / Wavenet / Standard suffixes (e.g., neural2-a / wavenet-d)
+    for (i in 0 until tokens.size - 1) {
+        val t = tokens[i]
+        val next = tokens[i + 1]
+        if (t == "neural2" || t == "wavenet" || t == "standard") {
+            if (next in setOf("a", "c", "e", "f")) return "female"
+            if (next in setOf("b", "d")) return "male"
+        }
+    }
+
+    // 4. Verified Google TTS voice ID tokens (exact token match only — never substring!)
+    val femaleTokens = setOf(
+        "hia", "hic", "hie", "hif", "cfa",
+        "sfg", "iob", "iog", "tpf", "lpf",
+        "ena", "enc", "ene", "gba", "gbc", "gbg",
+        "aua", "auc", "fis"
+    )
+    val maleTokens = setOf(
+        "hib", "hid", "hii", "him", "cfd",
+        "iom", "iol", "iod", "tpd", "tpc", "tpm", "lpm",
+        "enb", "end", "enf", "gbb", "gbd",
+        "rjs", "aub", "aud"
+    )
+    val lang = localeTag.lowercase(Locale.ROOT)
+    val isFemaleToken = tokens.any { it in femaleTokens }
+    val isMaleToken = tokens.any { it in maleTokens }
+    return when {
+        isFemaleToken && !isMaleToken -> "female"
+        isMaleToken && !isFemaleToken -> "male"
+        lang.startsWith("hi") && tokens.any { it == "hia" || it == "hic" || it == "hie" } -> "female"
+        lang.startsWith("hi") && tokens.any { it == "hib" || it == "hid" || it == "hii" || it == "him" } -> "male"
+        else -> "unknown"
+    }
+}
+
+fun resolveVoiceForSlot(
+    pool: List<VoiceDescriptor>,
+    slot: VoiceSlot,
+    mappedVoiceName: String = ""
+): VoiceDescriptor? {
+    val langEligible = when (slot.langKey) {
+        "hi" -> pool.filter { it.language.lowercase(Locale.ROOT) == "hi" }
+        "en" -> pool.filter { it.language.lowercase(Locale.ROOT) == "en" }
+        "hinglish" -> pool.filter {
+            val l = it.language.lowercase(Locale.ROOT)
+            l == "hi" || l == "en"
+        }
+        else -> emptyList()
+    }
+    if (langEligible.isEmpty()) return null
+
+    // 1. Honor explicit user mapping unless it strictly conflicts with the slot's gender
+    if (mappedVoiceName.isNotBlank()) {
+        val mapped = langEligible.firstOrNull { it.name == mappedVoiceName }
+        if (mapped != null) {
+            val g = classifyVoiceGender(mapped.name, mapped.localeTag, mapped.features)
+            if (g == slot.genderKey || g == "unknown") return mapped
+        }
+    }
+
+    // 2. Strictly filter to matching gender (never silently substitute opposite gender)
+    val genderMatches = langEligible.filter {
+        classifyVoiceGender(it.name, it.localeTag, it.features) == slot.genderKey
+    }
+    if (genderMatches.isEmpty()) return null
+
+    return when (slot.langKey) {
+        "hi" -> genderMatches.sortedWith(
+            compareByDescending<VoiceDescriptor> { it.country.equals("IN", ignoreCase = true) }
+                .thenBy { it.isNetworkRequired }
+                .thenByDescending { it.quality }
+                .thenBy { it.name }
+        ).firstOrNull()
+        "hinglish" -> genderMatches.sortedWith(
+            compareByDescending<VoiceDescriptor> { it.country.equals("IN", ignoreCase = true) }
+                .thenByDescending { it.language.equals("hi", ignoreCase = true) }
+                .thenBy { it.isNetworkRequired }
+                .thenByDescending { it.quality }
+                .thenBy { it.name }
+        ).firstOrNull()
+        else -> genderMatches.sortedWith(
+            compareByDescending<VoiceDescriptor> { it.country.equals("IN", ignoreCase = true) }
+                .thenByDescending { it.country.equals("US", ignoreCase = true) }
+                .thenBy { it.isNetworkRequired }
+                .thenByDescending { it.quality }
+                .thenBy { it.name }
+        ).firstOrNull()
+    }
+}
+
+fun resolveVoicesByGender(
+    pool: List<VoiceDescriptor>,
+    preferredGender: VoiceGender,
+    slotMappings: Map<String, String> = emptyMap()
+): ResolvedVoiceSlots {
+    val enMale = resolveVoiceForSlot(pool, VoiceSlot.ENGLISH_MALE, slotMappings[VoiceSlot.ENGLISH_MALE.key].orEmpty())
+    val enFemale = resolveVoiceForSlot(pool, VoiceSlot.ENGLISH_FEMALE, slotMappings[VoiceSlot.ENGLISH_FEMALE.key].orEmpty())
+    val hiMale = resolveVoiceForSlot(pool, VoiceSlot.HINDI_MALE, slotMappings[VoiceSlot.HINDI_MALE.key].orEmpty())
+    val hiFemale = resolveVoiceForSlot(pool, VoiceSlot.HINDI_FEMALE, slotMappings[VoiceSlot.HINDI_FEMALE.key].orEmpty())
+    val hinglishMale = resolveVoiceForSlot(pool, VoiceSlot.HINGLISH_MALE, slotMappings[VoiceSlot.HINGLISH_MALE.key].orEmpty())
+    val hinglishFemale = resolveVoiceForSlot(pool, VoiceSlot.HINGLISH_FEMALE, slotMappings[VoiceSlot.HINGLISH_FEMALE.key].orEmpty())
+
+    fun bestAuto(lang: String, preferIn: Boolean): VoiceDescriptor? = pool
+        .filter { it.language.lowercase(Locale.ROOT) == lang }
+        .sortedWith(
+            compareByDescending<VoiceDescriptor> { preferIn && it.country.equals("IN", ignoreCase = true) }
+                .thenBy { it.isNetworkRequired }
+                .thenByDescending { it.quality }
+                .thenBy { it.name }
+        ).firstOrNull()
+
+    val activeEn = when (preferredGender) {
+        VoiceGender.MALE -> enMale
+        VoiceGender.FEMALE -> enFemale
+        VoiceGender.AUTO -> bestAuto("en", preferIn = true)
+    }
+    val activeHi = when (preferredGender) {
+        VoiceGender.MALE -> hiMale
+        VoiceGender.FEMALE -> hiFemale
+        VoiceGender.AUTO -> bestAuto("hi", preferIn = true)
+    }
+    val activeHinglish = when (preferredGender) {
+        VoiceGender.MALE -> hinglishMale
+        VoiceGender.FEMALE -> hinglishFemale
+        VoiceGender.AUTO -> bestAuto("hi", preferIn = true) ?: bestAuto("en", preferIn = true)
+    }
+
+    val notices = mutableListOf<String>()
+    if (preferredGender == VoiceGender.AUTO) {
+        if (activeHi == null) notices.add("No Hindi voice pack installed.")
+        if (activeEn == null) notices.add("No English voice pack detected.")
+    } else {
+        val gLabel = preferredGender.label
+        if (activeEn == null) notices.add("No $gLabel English voice installed on this device.")
+        if (activeHi == null) notices.add("No $gLabel Hindi voice installed on this device.")
+        if (activeHinglish == null) notices.add("No $gLabel Hinglish voice installed on this device.")
+        if (notices.isNotEmpty()) {
+            notices.add("Gender lock stays ON — AY AI will not silently switch to another gender.")
+        }
+    }
+
+    return ResolvedVoiceSlots(
+        enMale = enMale,
+        enFemale = enFemale,
+        hiMale = hiMale,
+        hiFemale = hiFemale,
+        hinglishMale = hinglishMale,
+        hinglishFemale = hinglishFemale,
+        activeEnglish = activeEn,
+        activeHindi = activeHi,
+        activeHinglish = activeHinglish,
+        unavailableNotice = notices.joinToString(" ")
+    )
+}
+
 data class VoiceOption(
     val name: String,
     val displayLabel: String,
     val localeTag: String,
+    val languageKey: String, // "en" or "hi"
     val detectedGender: String, // "female", "male", "unknown"
     val isOfflineAvailable: Boolean = true
 )
@@ -54,6 +288,7 @@ data class VoiceUiState(
     val partialTranscript: String = "",
     val lastFinalTranscript: String = "",
     val sttError: String? = null,
+    val voiceError: String? = null,
     val sttAvailable: Boolean = true,
     val onDeviceSttAvailable: Boolean = false,
     val usingOnDeviceStt: Boolean = false,
@@ -66,11 +301,17 @@ data class VoiceUiState(
     val speakingMessageId: Long? = null,
     val availableVoices: List<VoiceOption> = emptyList(),
     val selectedVoiceName: String = "",
+    val slotMappings: Map<String, String> = emptyMap(),
     val preferredGender: VoiceGender = VoiceGender.FEMALE,
     val activeHindiVoiceSummary: String = "Inspecting device voices…",
     val activeEnglishVoiceSummary: String = "Inspecting device voices…",
+    val activeHinglishVoiceSummary: String = "Inspecting device voices…",
     val hindiGenderVerification: String = "Checking…",
     val englishGenderVerification: String = "Checking…",
+    val hinglishGenderVerification: String = "Checking…",
+    val hindiVoiceAvailable: Boolean = false,
+    val englishVoiceAvailable: Boolean = false,
+    val hinglishVoiceAvailable: Boolean = false,
     val hindiOfflineAvailable: Boolean = false,
     val englishOfflineAvailable: Boolean = false,
     val hindiInstalledCount: Int = 0,
@@ -207,8 +448,11 @@ class VoiceManager(context: Context) {
     private var activeAutoDetectRequested: Boolean = false
 
     private var allDeviceVoices: List<Voice> = emptyList()
+    private var voiceByName: Map<String, Voice> = emptyMap()
     private var resolvedHindiVoice: Voice? = null
     private var resolvedEnglishVoice: Voice? = null
+    private var resolvedHinglishVoice: Voice? = null
+    private var activeResponseLanguageMode: AssistantLanguage = AssistantLanguage.AUTO
 
     // Segmented multilingual queue enables accurate per-segment Hindi/English switching & Pause/Resume
     private var speechSegments: List<SpeechSegment> = emptyList()
@@ -274,21 +518,24 @@ class VoiceManager(context: Context) {
                         )
                     )
                 allDeviceVoices = voices
+                voiceByName = voices.associateBy { it.name }
 
                 val options = voices
-                    .take(40)
+                    .take(120)
                     .map { voice ->
                         val gender = guessVoiceGender(voice)
                         val gLabel = when (gender) {
-                            "female" -> "Female (metadata)"
-                            "male" -> "Male (metadata)"
-                            else -> "Gender not verified"
+                            "female" -> "Female"
+                            "male" -> "Male"
+                            else -> "Unspecified"
                         }
                         val netTag = if (voice.isNetworkConnectionRequired) "Online" else "Offline"
+                        val langKey = voice.locale.language.lowercase(Locale.ROOT)
                         VoiceOption(
                             name = voice.name,
-                            displayLabel = "${voice.locale.displayLanguage} (${voice.locale.country.ifBlank { "Global" }}) • $gLabel • $netTag",
+                            displayLabel = "${voice.locale.displayLanguage} (${voice.locale.country.ifBlank { "Global" }}) • $gLabel • $netTag • ${voice.name.substringAfterLast('-').take(12)}",
                             localeTag = voice.locale.toLanguageTag(),
+                            languageKey = langKey,
                             detectedGender = gender,
                             isOfflineAvailable = !voice.isNetworkConnectionRequired
                         )
@@ -318,6 +565,9 @@ class VoiceManager(context: Context) {
                     override fun onError(utteranceId: String?, errorCode: Int) {
                         runOnMain {
                             if (utteranceId != null && activeSessionId.isNotEmpty() && utteranceId.startsWith(activeSessionId)) {
+                                _state.value = _state.value.copy(
+                                    voiceError = "Speech Synthesis Failed (error $errorCode). Please try again."
+                                )
                                 resetTtsPlayback(completedNaturally = false)
                             }
                         }
@@ -371,7 +621,8 @@ class VoiceManager(context: Context) {
         voiceName: String,
         preferredGender: VoiceGender = _state.value.preferredGender,
         pitch: Float = _state.value.speechPitch,
-        volume: Float = _state.value.speechVolume
+        volume: Float = _state.value.speechVolume,
+        slotMappings: Map<String, String> = _state.value.slotMappings
     ) {
         val safeRate = rate.coerceIn(0.6f, 1.8f)
         val safePitch = pitch.coerceIn(0.6f, 1.5f)
@@ -383,8 +634,16 @@ class VoiceManager(context: Context) {
             speechPitch = safePitch,
             speechVolume = safeVolume,
             selectedVoiceName = voiceName,
-            preferredGender = preferredGender
+            preferredGender = preferredGender,
+            slotMappings = slotMappings
         )
+        if (_state.value.ttsReady) {
+            refreshResolvedVoices()
+        }
+    }
+
+    fun updateSlotMappings(slotMappings: Map<String, String>) {
+        _state.value = _state.value.copy(slotMappings = slotMappings, voiceError = null)
         if (_state.value.ttsReady) {
             refreshResolvedVoices()
         }
@@ -392,95 +651,64 @@ class VoiceManager(context: Context) {
 
     private fun refreshResolvedVoices() {
         val preferredGender = _state.value.preferredGender
-        val customVoice = _state.value.selectedVoiceName.takeIf { it.isNotBlank() }
-            ?.let { name -> allDeviceVoices.firstOrNull { it.name == name } }
-
-        val hiPool = allDeviceVoices.filter { it.locale.language.lowercase() == "hi" }
-        val enPool = allDeviceVoices.filter { it.locale.language.lowercase() == "en" }
-
-        val (hiVoice, hiFallback) = pickBestVoice(
-            pool = hiPool,
-            preferredCountry = "IN",
+        val descriptors = allDeviceVoices.map { voice ->
+            VoiceDescriptor(
+                name = voice.name,
+                localeTag = voice.locale.toLanguageTag(),
+                language = voice.locale.language.lowercase(Locale.ROOT),
+                country = voice.locale.country.orEmpty(),
+                features = voice.features.orEmpty(),
+                quality = voice.quality,
+                isNetworkRequired = voice.isNetworkConnectionRequired
+            )
+        }
+        val resolved = resolveVoicesByGender(
+            pool = descriptors,
             preferredGender = preferredGender,
-            overrideVoice = customVoice?.takeIf { it.locale.language.lowercase() == "hi" }
+            slotMappings = _state.value.slotMappings
         )
-        val (enVoice, enFallback) = pickBestVoice(
-            pool = enPool,
-            preferredCountry = "IN",
-            preferredGender = preferredGender,
-            overrideVoice = customVoice?.takeIf { it.locale.language.lowercase() == "en" }
-        )
+
+        val hiVoice = resolved.activeHindi?.let { voiceByName[it.name] }
+        val enVoice = resolved.activeEnglish?.let { voiceByName[it.name] }
+        val hinglishVoice = resolved.activeHinglish?.let { voiceByName[it.name] }
 
         resolvedHindiVoice = hiVoice
         resolvedEnglishVoice = enVoice
+        resolvedHinglishVoice = hinglishVoice
 
-        val fallbackNotes = mutableListOf<String>()
-        if (hiVoice == null) {
-            fallbackNotes.add("No Hindi (hi-IN) voice pack installed — install Hindi voice in Device TTS Settings for accurate Hindi/Hinglish.")
-        } else if (hiFallback != null) {
-            fallbackNotes.add(hiFallback)
-        }
-        if (enVoice == null) {
-            fallbackNotes.add("No English voice pack detected; using system default.")
-        } else if (enFallback != null) {
-            fallbackNotes.add(enFallback)
+        val missingLabel = if (preferredGender == VoiceGender.AUTO) {
+            "Not installed on this device"
+        } else {
+            "No ${preferredGender.label} voice installed"
         }
 
         _state.value = _state.value.copy(
-            activeHindiVoiceSummary = formatVoiceSummary(hiVoice, "Hindi voice not installed"),
-            activeEnglishVoiceSummary = formatVoiceSummary(enVoice, "Using system default English"),
+            activeHindiVoiceSummary = formatVoiceSummary(hiVoice, missingLabel),
+            activeEnglishVoiceSummary = formatVoiceSummary(enVoice, missingLabel),
+            activeHinglishVoiceSummary = formatVoiceSummary(hinglishVoice, missingLabel),
             hindiGenderVerification = verificationLabel(hiVoice, preferredGender),
             englishGenderVerification = verificationLabel(enVoice, preferredGender),
+            hinglishGenderVerification = verificationLabel(hinglishVoice, preferredGender),
+            hindiVoiceAvailable = hiVoice != null,
+            englishVoiceAvailable = enVoice != null,
+            hinglishVoiceAvailable = hinglishVoice != null,
             hindiOfflineAvailable = hiVoice?.let { !it.isNetworkConnectionRequired } ?: false,
             englishOfflineAvailable = enVoice?.let { !it.isNetworkConnectionRequired } ?: false,
-            voiceFallbackNotice = fallbackNotes.joinToString(" ")
+            voiceFallbackNotice = resolved.unavailableNotice
         )
     }
 
     private fun verificationLabel(voice: Voice?, preferredGender: VoiceGender): String {
-        if (voice == null) return "Not installed"
+        if (voice == null) {
+            return if (preferredGender == VoiceGender.AUTO) "Not installed" else "No ${preferredGender.label} voice"
+        }
         val g = guessVoiceGender(voice)
         return when {
-            g == "female" && preferredGender == VoiceGender.FEMALE -> "Female (verified via metadata)"
-            g == "male" && preferredGender == VoiceGender.MALE -> "Male (verified via metadata)"
-            g == "female" -> "Female (metadata)"
-            g == "male" -> "Male (metadata)"
-            else -> "Gender not verified (best available voice)"
-        }
-    }
-
-    private fun pickBestVoice(
-        pool: List<Voice>,
-        preferredCountry: String,
-        preferredGender: VoiceGender,
-        overrideVoice: Voice?
-    ): Pair<Voice?, String?> {
-        if (overrideVoice != null) return overrideVoice to null
-        if (pool.isEmpty()) return null to null
-
-        val targetGenderKey = when (preferredGender) {
-            VoiceGender.FEMALE -> "female"
-            VoiceGender.MALE -> "male"
-            VoiceGender.AUTO -> null
-        }
-
-        val ranked = pool.sortedWith(
-            compareByDescending<Voice> { it.quality }
-                .thenBy { it.isNetworkConnectionRequired }
-                .thenByDescending { it.locale.country.equals(preferredCountry, ignoreCase = true) }
-        )
-
-        if (targetGenderKey == null) {
-            return ranked.first() to null
-        }
-
-        val genderMatch = ranked.firstOrNull { guessVoiceGender(it) == targetGenderKey }
-        return if (genderMatch != null) {
-            genderMatch to null
-        } else {
-            val chosen = ranked.first()
-            val langLabel = chosen.locale.displayLanguage.ifBlank { chosen.locale.language }
-            chosen to "No distinct ${preferredGender.id} $langLabel voice detected; using best available voice (${guessVoiceGender(chosen)})."
+            g == "female" && preferredGender == VoiceGender.FEMALE -> "Female (locked)"
+            g == "male" && preferredGender == VoiceGender.MALE -> "Male (locked)"
+            g == "female" -> "Female"
+            g == "male" -> "Male"
+            else -> "Selected manually (gender unverified)"
         }
     }
 
@@ -489,29 +717,19 @@ class VoiceManager(context: Context) {
         val genderLabel = when (guessVoiceGender(voice)) {
             "female" -> "Female"
             "male" -> "Male"
-            else -> "Gender not verified"
+            else -> "Unspecified"
         }
         val mode = if (voice.isNetworkConnectionRequired) "Online" else "Offline"
         val country = voice.locale.country.ifBlank { "Global" }
         return "$genderLabel • ${voice.locale.displayLanguage} ($country) • $mode"
     }
 
-    private fun guessVoiceGender(voice: Voice): String {
-        val raw = (voice.name + " " + voice.features.orEmpty().joinToString(" ")).lowercase()
-        val explicitFemale = listOf(
-            "female", "#female", "-f-", "_f_", "hia", "hic", "hie", "hid", "hif",
-            "sfg", "iom", "iog", "ena", "ene", "eng", "inf", "tpf", "lpf", "gba", "gbc", "neural2-a", "neural2-c", "wavenet-a", "wavenet-c"
+    private fun guessVoiceGender(voice: Voice): String =
+        classifyVoiceGender(
+            name = voice.name,
+            localeTag = voice.locale.toLanguageTag(),
+            features = voice.features.orEmpty()
         )
-        val explicitMale = listOf(
-            "male", "#male", "-m-", "_m_", "hib", "hii", "him", "iod", "iol",
-            "enb", "end", "enf", "inm", "tpm", "lpm", "gbb", "gbd", "neural2-b", "neural2-d", "wavenet-b", "wavenet-d"
-        )
-        return when {
-            explicitFemale.any { it in raw } && !raw.contains("#male") && !raw.contains("male_1") -> "female"
-            explicitMale.any { it in raw } -> "male"
-            else -> "unknown"
-        }
-    }
 
     fun openDeviceTtsSettings(context: Context) {
         try {
@@ -1042,42 +1260,100 @@ class VoiceManager(context: Context) {
     }
 
     fun clearSttError() {
-        _state.value = _state.value.copy(sttError = null)
+        _state.value = _state.value.copy(sttError = null, voiceError = null)
     }
 
-    fun speakTestSample(preferredLangTag: String) {
-        val sample = when {
-            preferredLangTag.lowercase().startsWith("hi") ->
-                "नमस्ते! मैं आपका AY AI Assistant हूँ। आपका AI Assistant अब Ready है!"
-            preferredLangTag.lowercase().startsWith("en-us") ->
-                "Hello! I am AY AI Assistant. Everything sounds crisp and ready to help you."
-            else ->
-                "Hello! मैं आपका AY AI Assistant हूँ। Bhai, your AI Assistant ab Ready hai!"
+    fun speakTestSample(
+        preferredLangTag: String,
+        responseLanguage: AssistantLanguage = AssistantLanguage.AUTO
+    ): Boolean {
+        val sample = when (responseLanguage) {
+            AssistantLanguage.HINDI ->
+                "नमस्ते! मैं आपका AY AI Assistant हूँ। आपकी चुनी हुई आवाज़ तैयार है।"
+            AssistantLanguage.ENGLISH ->
+                "Hello! I am AY AI Assistant. Your selected voice is ready and sounding clear."
+            AssistantLanguage.HINGLISH ->
+                "Hello! Main aapka AY AI Assistant hoon. Aapki selected voice bilkul ready hai!"
+            AssistantLanguage.AUTO -> when {
+                preferredLangTag.lowercase().startsWith("hi") ->
+                    "नमस्ते! मैं आपका AY AI Assistant हूँ। आपकी चुनी हुई आवाज़ तैयार है।"
+                preferredLangTag.lowercase().startsWith("en-us") ->
+                    "Hello! I am AY AI Assistant. Your selected voice is ready and sounding clear."
+                else ->
+                    "Hello! Main aapka AY AI Assistant hoon. Aapki selected voice bilkul ready hai!"
+            }
         }
-        speakMessage(messageId = -999L, rawText = sample, preferredLangTag = preferredLangTag)
+        return speakMessage(
+            messageId = -999L,
+            rawText = sample,
+            preferredLangTag = preferredLangTag,
+            responseLanguage = responseLanguage
+        )
     }
 
-    fun speakMessage(messageId: Long, rawText: String, preferredLangTag: String): Boolean {
+    fun speakMessage(
+        messageId: Long,
+        rawText: String,
+        preferredLangTag: String,
+        responseLanguage: AssistantLanguage = AssistantLanguage.AUTO
+    ): Boolean {
         val tts = textToSpeech
         if (tts == null || !_state.value.ttsReady) {
-            _state.value = _state.value.copy(sttError = "Text-to-speech engine is not ready on this device.")
+            val msg = "Speech Synthesis Failed: Text-to-speech engine is not ready on this device."
+            _state.value = _state.value.copy(sttError = msg, voiceError = msg)
             return false
         }
 
-        val segments = VoiceLanguageSegmenter.segment(rawText, preferredLangTag)
+        val effectiveTag = when (responseLanguage) {
+            AssistantLanguage.HINDI -> "hi-IN"
+            AssistantLanguage.ENGLISH -> "en-US"
+            AssistantLanguage.HINGLISH -> "hi-IN"
+            AssistantLanguage.AUTO -> preferredLangTag
+        }
+        val segments = VoiceLanguageSegmenter.segment(rawText, effectiveTag)
         if (segments.isEmpty()) return false
+
+        // Pre-validate voice availability for locked gender so we NEVER silently play the wrong gender
+        val lockedGender = _state.value.preferredGender
+        if (lockedGender != VoiceGender.AUTO) {
+            val needsHindi = segments.any { it.lang == SpeechLang.HINDI }
+            val needsEnglish = segments.any { it.lang == SpeechLang.ENGLISH }
+            val hasRequiredVoice = when (responseLanguage) {
+                AssistantLanguage.HINGLISH ->
+                    resolvedHinglishVoice != null ||
+                        (!needsHindi || resolvedHindiVoice != null) && (!needsEnglish || resolvedEnglishVoice != null)
+                AssistantLanguage.HINDI ->
+                    resolvedHindiVoice != null || resolvedHinglishVoice != null
+                AssistantLanguage.ENGLISH ->
+                    resolvedEnglishVoice != null
+                AssistantLanguage.AUTO ->
+                    (if (needsHindi) resolvedHindiVoice != null || resolvedHinglishVoice != null else true) &&
+                        (if (needsEnglish) resolvedEnglishVoice != null || resolvedHinglishVoice != null else true)
+            }
+            if (!hasRequiredVoice) {
+                val missingLang = when {
+                    responseLanguage == AssistantLanguage.HINGLISH -> "Hinglish"
+                    needsHindi && resolvedHindiVoice == null -> "Hindi"
+                    needsEnglish && resolvedEnglishVoice == null -> "English"
+                    else -> "selected"
+                }
+                val msg = "Voice Not Available: No ${lockedGender.label} $missingLang voice is installed on this device. Install one in Device TTS Settings or switch Voice Gender to Device Default."
+                _state.value = _state.value.copy(sttError = msg, voiceError = msg)
+                return false
+            }
+        }
 
         stopSpeaking()
         requestTtsAudioFocus()
-        tts.setSpeechRate(_state.value.speechRate)
-
+        activeResponseLanguageMode = responseLanguage
         speechSegments = segments
         currentSegmentIndex = 0
         activeMessageId = messageId
         activeSessionId = UUID.randomUUID().toString()
         _state.value = _state.value.copy(
             ttsStatus = SpeechPlaybackStatus.PLAYING,
-            speakingMessageId = messageId
+            speakingMessageId = messageId,
+            voiceError = null
         )
         return speakCurrentSegment()
     }
@@ -1118,24 +1394,42 @@ class VoiceManager(context: Context) {
             return false
         }
 
-        when (segment.lang) {
-            SpeechLang.HINDI -> {
-                val hv = resolvedHindiVoice
-                if (hv != null) {
-                    tts.voice = hv
-                } else {
-                    tts.language = Locale.forLanguageTag("hi-IN")
-                }
-            }
-            SpeechLang.ENGLISH -> {
-                val ev = resolvedEnglishVoice
-                if (ev != null) {
-                    tts.voice = ev
-                } else {
-                    tts.language = Locale.forLanguageTag("en-IN")
-                }
+        val lockedGender = _state.value.preferredGender
+        val chosenVoice: Voice? = when (activeResponseLanguageMode) {
+            AssistantLanguage.HINGLISH -> resolvedHinglishVoice
+                ?: if (segment.lang == SpeechLang.HINDI) resolvedHindiVoice else resolvedEnglishVoice
+            AssistantLanguage.HINDI -> resolvedHindiVoice ?: resolvedHinglishVoice
+            AssistantLanguage.ENGLISH -> resolvedEnglishVoice
+            AssistantLanguage.AUTO -> when (segment.lang) {
+                SpeechLang.HINDI -> resolvedHindiVoice ?: resolvedHinglishVoice
+                SpeechLang.ENGLISH -> resolvedEnglishVoice ?: resolvedHinglishVoice
             }
         }
+
+        if (chosenVoice != null) {
+            val status = try {
+                tts.setVoice(chosenVoice)
+            } catch (_: Exception) {
+                TextToSpeech.ERROR
+            }
+            if (status != TextToSpeech.SUCCESS) {
+                val msg = "Speech Synthesis Failed: Unable to activate the ${lockedGender.label} voice on this device."
+                _state.value = _state.value.copy(sttError = msg, voiceError = msg)
+                resetTtsPlayback(completedNaturally = false)
+                return false
+            }
+        } else if (lockedGender == VoiceGender.AUTO) {
+            tts.language = Locale.forLanguageTag(
+                if (segment.lang == SpeechLang.HINDI) "hi-IN" else "en-IN"
+            )
+        } else {
+            val langName = if (segment.lang == SpeechLang.HINDI) "Hindi" else "English"
+            val msg = "Voice Not Available: No ${lockedGender.label} $langName voice is installed."
+            _state.value = _state.value.copy(sttError = msg, voiceError = msg)
+            resetTtsPlayback(completedNaturally = false)
+            return false
+        }
+
         tts.setSpeechRate(_state.value.speechRate)
         tts.setPitch(_state.value.speechPitch)
         val params = Bundle().apply {
@@ -1155,6 +1449,8 @@ class VoiceManager(context: Context) {
         }
 
         if (res != TextToSpeech.SUCCESS) {
+            val msg = "Audio Playback Error: Device TTS failed to speak this message."
+            _state.value = _state.value.copy(sttError = msg, voiceError = msg)
             resetTtsPlayback(completedNaturally = false)
             return false
         }

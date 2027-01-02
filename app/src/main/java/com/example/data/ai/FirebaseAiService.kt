@@ -254,8 +254,30 @@ class FirebaseAiService(
         modelId: String,
         inputBitmap: Bitmap? = null
     ): ImageGenResult {
-        requireFirebaseReady()
-        val resolvedModel = modelId.trim().ifBlank { DEFAULT_IMAGE_MODEL }
+        val isEdit = inputBitmap != null
+        try {
+            requireFirebaseReady()
+        } catch (e: Exception) {
+            throw ImageStudioException(
+                errorType = ImageStudioErrorType.INVALID_API_KEY,
+                message = e.localizedMessage
+                    ?: "Built-in Gemini is not initialized on this device. Check API Settings to configure a valid provider.",
+                cause = e
+            )
+        }
+
+        val rawModel = modelId.trim()
+        val resolvedModel = when {
+            rawModel.isBlank() || rawModel.equals("gemini-3.1-flash-image", ignoreCase = true) -> DEFAULT_IMAGE_MODEL
+            else -> rawModel
+        }
+        if (isLikelyTextOnlyImageModel(resolvedModel)) {
+            throw ImageStudioException(
+                errorType = ImageStudioErrorType.UNSUPPORTED_MODEL,
+                message = "\"$resolvedModel\" is a text-only model and cannot generate or edit images. Use $DEFAULT_IMAGE_MODEL or another image model in API Settings."
+            )
+        }
+
         val config = generationConfig {
             responseModalities = listOf(ResponseModality.IMAGE)
         }
@@ -264,17 +286,53 @@ class FirebaseAiService(
             generationConfig = config
         )
 
-        val response = withTimeout(IMAGE_TIMEOUT_MS) {
-            if (inputBitmap != null) {
-                imageModel.generateContent(
-                    content {
-                        image(inputBitmap)
-                        text(prompt)
-                    }
-                )
-            } else {
-                imageModel.generateContent(prompt)
+        val effectivePrompt = if (inputBitmap != null) {
+            "Edit the provided photo according to this instruction while preserving the original subject, identity, and composition unless changes are requested: $prompt"
+        } else {
+            prompt
+        }
+
+        val response = try {
+            withTimeout(IMAGE_TIMEOUT_MS) {
+                if (inputBitmap != null) {
+                    imageModel.generateContent(
+                        content {
+                            image(inputBitmap)
+                            text(effectivePrompt)
+                        }
+                    )
+                } else {
+                    imageModel.generateContent(effectivePrompt)
+                }
             }
+        } catch (e: TimeoutCancellationException) {
+            throw ImageStudioException(
+                errorType = ImageStudioErrorType.NETWORK_ERROR,
+                message = "Image request timed out after 60 seconds. Check your internet connection and tap Try Again.",
+                cause = e
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: QuotaExceededException) {
+            throw ImageStudioException(
+                errorType = ImageStudioErrorType.INSUFFICIENT_QUOTA,
+                message = "Quota exceeded for $resolvedModel. Firebase image generation requires the Blaze billing plan with available quota, or you can configure your own API key in API Settings.",
+                cause = e
+            )
+        } catch (e: Exception) {
+            val type = classifyImageError(e.message, isEdit = isEdit)
+            val detail = when (type) {
+                ImageStudioErrorType.INSUFFICIENT_QUOTA ->
+                    "Insufficient quota or billing not enabled for $resolvedModel. Firebase image generation requires the Blaze plan, or you can add your own API key in API Settings."
+                ImageStudioErrorType.UNSUPPORTED_MODEL ->
+                    "Model \"$resolvedModel\" is unavailable or does not support image ${if (isEdit) "editing" else "generation"}. Switch to $DEFAULT_IMAGE_MODEL in API Settings."
+                ImageStudioErrorType.INVALID_API_KEY ->
+                    "Authentication failed for Built-in Gemini. Verify Firebase App Check or configure your own API key in API Settings."
+                ImageStudioErrorType.NETWORK_ERROR ->
+                    "Network connection failed while contacting $resolvedModel. Check your internet connection and tap Try Again."
+                else -> e.localizedMessage ?: "Image ${if (isEdit) "editing" else "generation"} failed on $resolvedModel."
+            }
+            throw ImageStudioException(errorType = type, message = detail, cause = e)
         }
 
         val imagePart = response.candidates.firstOrNull()
@@ -282,8 +340,9 @@ class FirebaseAiService(
             ?.firstOrNull()
 
         val bitmap = imagePart?.image
-            ?: throw IllegalStateException(
-                "No image was returned by $resolvedModel. Note that Firebase image generation requires the Blaze billing plan and sufficient quota."
+            ?: throw ImageStudioException(
+                errorType = if (isEdit) ImageStudioErrorType.EDIT_FAILED else ImageStudioErrorType.GENERATION_FAILED,
+                message = "No image was returned by $resolvedModel. Ensure your prompt complies with safety policies and that your Firebase project has image generation quota."
             )
 
         return ImageGenResult(bitmap = bitmap, modelUsed = resolvedModel)

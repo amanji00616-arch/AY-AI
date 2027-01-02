@@ -851,4 +851,143 @@ class ExampleRobolectricTest {
     prefs.continuousLiveVoiceEnabled = true
     assertTrue(prefs.continuousLiveVoiceEnabled)
   }
+
+  @Test
+  fun `app ui language defaults to english and persists cleanly without changing voice gender`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = com.example.core.AppPrefs(context)
+    prefs.clearAllSecretsAndSettings()
+
+    // Default must be English
+    assertEquals(com.example.core.AppUiLanguage.ENGLISH, prefs.uiLanguage)
+    assertEquals("Image Studio", com.example.core.appStringsFor(prefs.uiLanguage).imageStudioTitle)
+    assertEquals("Generate Image", com.example.core.appStringsFor(prefs.uiLanguage).generateImageTab)
+    assertEquals("Edit Image", com.example.core.appStringsFor(prefs.uiLanguage).editImageTab)
+    assertEquals("Take Photo", com.example.core.appStringsFor(prefs.uiLanguage).takePhoto)
+    assertEquals("Choose from Gallery", com.example.core.appStringsFor(prefs.uiLanguage).chooseFromGallery)
+
+    // Persist Hindi & Hinglish UI language
+    prefs.uiLanguage = com.example.core.AppUiLanguage.HINDI
+    assertEquals(com.example.core.AppUiLanguage.HINDI, com.example.core.AppPrefs(context).uiLanguage)
+    assertEquals("इमेज स्टूडियो", com.example.core.appStringsFor(prefs.uiLanguage).imageStudioTitle)
+
+    prefs.uiLanguage = com.example.core.AppUiLanguage.HINGLISH
+    assertEquals(com.example.core.AppUiLanguage.HINGLISH, com.example.core.AppPrefs(context).uiLanguage)
+
+    // Changing response language must NOT overwrite voice gender
+    prefs.voiceGenderId = "male"
+    prefs.language = AssistantLanguage.HINDI
+    assertEquals("male", com.example.core.AppPrefs(context).voiceGenderId)
+    prefs.language = AssistantLanguage.HINGLISH
+    assertEquals("male", com.example.core.AppPrefs(context).voiceGenderId)
+    prefs.language = AssistantLanguage.ENGLISH
+    assertEquals("male", com.example.core.AppPrefs(context).voiceGenderId)
+
+    // Reset back to English default
+    prefs.uiLanguage = com.example.core.AppUiLanguage.ENGLISH
+  }
+
+  @Test
+  fun `image model validator and error classifier return accurate error types`() {
+    assertTrue(com.example.data.ai.isLikelyTextOnlyImageModel("gemini-2.5-flash"))
+    assertTrue(com.example.data.ai.isLikelyTextOnlyImageModel("gpt-4o-mini"))
+    assertFalse(com.example.data.ai.isLikelyTextOnlyImageModel("gemini-nano-banana-2.1"))
+    assertFalse(com.example.data.ai.isLikelyTextOnlyImageModel("imagen-3.0-generate-002"))
+    assertFalse(com.example.data.ai.isLikelyTextOnlyImageModel("gpt-image-1"))
+    assertFalse(com.example.data.ai.isLikelyTextOnlyImageModel("dall-e-3"))
+
+    assertEquals(
+      com.example.data.ai.ImageStudioErrorType.INVALID_API_KEY,
+      com.example.data.ai.classifyImageError("Invalid API key provided", httpCode = 401)
+    )
+    assertEquals(
+      com.example.data.ai.ImageStudioErrorType.UNSUPPORTED_MODEL,
+      com.example.data.ai.classifyImageError("Model not found", httpCode = 404)
+    )
+    assertEquals(
+      com.example.data.ai.ImageStudioErrorType.INSUFFICIENT_QUOTA,
+      com.example.data.ai.classifyImageError("Billing / quota exceeded", httpCode = 429)
+    )
+    assertEquals(
+      com.example.data.ai.ImageStudioErrorType.NETWORK_ERROR,
+      com.example.data.ai.classifyImageError("UnknownHostException: unable to resolve host")
+    )
+    assertEquals(
+      com.example.data.ai.ImageStudioErrorType.EDIT_FAILED,
+      com.example.data.ai.classifyImageError("Could not process source bitmap", isEdit = true)
+    )
+  }
+
+  @Test
+  fun `voice gender classifier uses strict tokens and never misclassifies english male as female`() {
+    // Regression check: "english" contains substring "eng" which previously matched female!
+    assertEquals("male", com.example.data.voice.classifyVoiceGender("english-male", "en-US"))
+    assertEquals("female", com.example.data.voice.classifyVoiceGender("english-female", "en-US"))
+
+    // Verified Google TTS voice tokens
+    assertEquals("male", com.example.data.voice.classifyVoiceGender("en-us-x-iom-local", "en-US"))
+    assertEquals("female", com.example.data.voice.classifyVoiceGender("en-us-x-sfg-local", "en-US"))
+    assertEquals("male", com.example.data.voice.classifyVoiceGender("en-in-x-end-local", "en-IN"))
+    assertEquals("female", com.example.data.voice.classifyVoiceGender("en-in-x-ena-local", "en-IN"))
+    assertEquals("male", com.example.data.voice.classifyVoiceGender("hi-in-x-hid-local", "hi-IN"))
+    assertEquals("female", com.example.data.voice.classifyVoiceGender("hi-in-x-hia-local", "hi-IN"))
+    assertEquals("female", com.example.data.voice.classifyVoiceGender("hi-IN-Neural2-A", "hi-IN"))
+    assertEquals("male", com.example.data.voice.classifyVoiceGender("hi-IN-Neural2-B", "hi-IN"))
+    assertEquals("unknown", com.example.data.voice.classifyVoiceGender("generic-voice-xyz", "en-US"))
+  }
+
+  @Test
+  fun `six slot voice mapping enforces strict gender lock and persists across restarts`() {
+    val enMale = com.example.data.voice.VoiceDescriptor("en-in-x-end-local", "en-IN", "en", "IN")
+    val enFemale = com.example.data.voice.VoiceDescriptor("en-in-x-ena-local", "en-IN", "en", "IN")
+    val hiMale = com.example.data.voice.VoiceDescriptor("hi-in-x-hid-local", "hi-IN", "hi", "IN")
+    val hiFemale = com.example.data.voice.VoiceDescriptor("hi-in-x-hia-local", "hi-IN", "hi", "IN")
+
+    val fullPool = listOf(enMale, enFemale, hiMale, hiFemale)
+    val maleResolved = com.example.data.voice.resolveVoicesByGender(
+      pool = fullPool,
+      preferredGender = com.example.data.voice.VoiceGender.MALE
+    )
+    assertEquals(enMale.name, maleResolved.activeEnglish?.name)
+    assertEquals(hiMale.name, maleResolved.activeHindi?.name)
+    assertEquals(hiMale.name, maleResolved.activeHinglish?.name)
+    assertTrue(maleResolved.unavailableNotice.isBlank())
+
+    val femaleResolved = com.example.data.voice.resolveVoicesByGender(
+      pool = fullPool,
+      preferredGender = com.example.data.voice.VoiceGender.FEMALE
+    )
+    assertEquals(enFemale.name, femaleResolved.activeEnglish?.name)
+    assertEquals(hiFemale.name, femaleResolved.activeHindi?.name)
+    assertEquals(hiFemale.name, femaleResolved.activeHinglish?.name)
+    assertTrue(femaleResolved.unavailableNotice.isBlank())
+
+    // Missing Hindi Male voice MUST return null instead of silently switching to Hindi Female!
+    val noHindiMalePool = listOf(enMale, enFemale, hiFemale)
+    val strictMale = com.example.data.voice.resolveVoicesByGender(
+      pool = noHindiMalePool,
+      preferredGender = com.example.data.voice.VoiceGender.MALE
+    )
+    assertEquals(enMale.name, strictMale.activeEnglish?.name)
+    assertNull("Must NOT silently substitute female Hindi voice when Male is locked", strictMale.activeHindi)
+    assertTrue(strictMale.unavailableNotice.contains("No Male Hindi voice"))
+
+    // 6-slot overrides persist synchronously in AppPrefs
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = com.example.core.AppPrefs(context)
+    prefs.setVoiceForSlot(com.example.data.voice.VoiceSlot.ENGLISH_MALE.key, "en-us-x-iom-local")
+    prefs.setVoiceForSlot(com.example.data.voice.VoiceSlot.ENGLISH_FEMALE.key, "en-us-x-sfg-local")
+    prefs.setVoiceForSlot(com.example.data.voice.VoiceSlot.HINDI_MALE.key, "hi-in-x-hid-local")
+    prefs.setVoiceForSlot(com.example.data.voice.VoiceSlot.HINDI_FEMALE.key, "hi-in-x-hia-local")
+    prefs.setVoiceForSlot(com.example.data.voice.VoiceSlot.HINGLISH_MALE.key, "hi-in-x-hib-local")
+    prefs.setVoiceForSlot(com.example.data.voice.VoiceSlot.HINGLISH_FEMALE.key, "hi-in-x-hic-local")
+
+    val reloaded = com.example.core.AppPrefs(context).getAllVoiceSlotMappings()
+    assertEquals("en-us-x-iom-local", reloaded["en_male"])
+    assertEquals("en-us-x-sfg-local", reloaded["en_female"])
+    assertEquals("hi-in-x-hid-local", reloaded["hi_male"])
+    assertEquals("hi-in-x-hia-local", reloaded["hi_female"])
+    assertEquals("hi-in-x-hib-local", reloaded["hinglish_male"])
+    assertEquals("hi-in-x-hic-local", reloaded["hinglish_female"])
+  }
 }

@@ -12,6 +12,7 @@ import com.example.core.AppAccentColor
 import com.example.core.AppFontScale
 import com.example.core.AppPrefs
 import com.example.core.AppThemeMode
+import com.example.core.AppUiLanguage
 import com.example.core.AssistantLanguage
 import com.example.core.AssistantMode
 import com.example.core.AssistantTone
@@ -23,6 +24,9 @@ import com.example.core.ResponseLength
 import com.example.core.WebSearchProvider
 import com.example.data.ai.AiStreamEvent
 import com.example.data.ai.ConnectionTestResult
+import com.example.data.ai.ImageStudioErrorType
+import com.example.data.ai.ImageStudioException
+import com.example.data.ai.classifyImageError
 import com.example.data.files.FileAttachmentHelper
 import com.example.data.files.PreparedAttachment
 import com.example.data.local.ApiProviderEntity
@@ -43,6 +47,7 @@ import com.example.data.local.WebSource
 import com.example.data.repository.AyRepository
 import com.example.data.voice.VoiceGender
 import com.example.data.voice.VoiceManager
+import com.example.data.voice.VoiceSlot
 import com.example.data.voice.VoiceUiState
 import com.example.ui.components.OrbState
 import com.example.ui.components.resolveOrbState
@@ -94,10 +99,15 @@ sealed interface ImageStudioUiState {
     data object Idle : ImageStudioUiState
     data object Loading : ImageStudioUiState
     data class Success(val image: GeneratedImageEntity) : ImageStudioUiState
-    data class Error(val message: String) : ImageStudioUiState
+    data class Error(
+        val errorType: ImageStudioErrorType = ImageStudioErrorType.GENERATION_FAILED,
+        val message: String,
+        val isEdit: Boolean = false
+    ) : ImageStudioUiState
 }
 
 data class SettingsSnapshot(
+    val uiLanguage: AppUiLanguage = AppUiLanguage.ENGLISH,
     val themeMode: AppThemeMode = AppThemeMode.GALAXY_FUSION,
     val accentColor: AppAccentColor = AppAccentColor.ELECTRIC_BLUE,
     val fontScale: AppFontScale = AppFontScale.NORMAL,
@@ -131,7 +141,8 @@ data class SettingsSnapshot(
     val voiceEnabled: Boolean = true,
     val autoSpeakEnabled: Boolean = false,
     val continuousLiveVoiceEnabled: Boolean = true,
-    val voiceGender: VoiceGender = VoiceGender.FEMALE
+    val voiceGender: VoiceGender = VoiceGender.FEMALE,
+    val voiceSlotMappings: Map<String, String> = emptyMap()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -218,6 +229,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _imageEditLabel = MutableStateFlow("")
     val imageEditLabel: StateFlow<String> = _imageEditLabel.asStateFlow()
+
+    private var lastImagePrompt: String = ""
+    private var lastImageWasEdit: Boolean = false
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -319,7 +333,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 voiceName = prefs.ttsVoiceName,
                 preferredGender = VoiceGender.fromId(prefs.voiceGenderId),
                 pitch = prefs.ttsPitch,
-                volume = prefs.ttsVolume
+                volume = prefs.ttsVolume,
+                slotMappings = prefs.getAllVoiceSlotMappings()
             )
             refreshSavedFiles()
         }
@@ -710,7 +725,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (fromLiveVoice) {
                             lastSpokenLiveVoiceMsgId = savedMsgId
                         }
-                        startedTts = voiceManager.speakMessage(savedMsgId, finalText, prefs.language.speechTag)
+                        startedTts = voiceManager.speakMessage(
+                            messageId = savedMsgId,
+                            rawText = finalText,
+                            preferredLangTag = prefs.language.speechTag,
+                            responseLanguage = prefs.language
+                        )
                     }
                     // If in continuous Live Voice and speaker is muted or TTS unavailable,
                     // briefly pause so the user can read the reply, then listen again automatically.
@@ -987,19 +1007,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 com.example.data.voice.SpeechPlaybackStatus.PLAYING -> voiceManager.pauseSpeaking()
                 com.example.data.voice.SpeechPlaybackStatus.PAUSED -> voiceManager.resumeSpeaking()
                 com.example.data.voice.SpeechPlaybackStatus.IDLE ->
-                    voiceManager.speakMessage(message.id, message.text, prefs.language.speechTag)
+                    voiceManager.speakMessage(message.id, message.text, prefs.language.speechTag, prefs.language)
             }
         } else {
-            voiceManager.speakMessage(message.id, message.text, prefs.language.speechTag)
+            voiceManager.speakMessage(message.id, message.text, prefs.language.speechTag, prefs.language)
         }
     }
 
     fun testVoice() {
         if (!prefs.voiceEnabled) {
-            emitToast("Turn Voice Output ON first to test.")
+            emitToast("Turn Voice Replies ON first to preview.")
             return
         }
-        voiceManager.speakTestSample(prefs.language.speechTag)
+        val started = voiceManager.speakTestSample(prefs.language.speechTag, prefs.language)
+        if (!started) {
+            voiceManager.state.value.voiceError?.let { emitToast(it) }
+        }
     }
 
     fun stopSpeaking() = voiceManager.stopSpeaking()
@@ -1011,7 +1034,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             voiceName = prefs.ttsVoiceName,
             preferredGender = VoiceGender.fromId(prefs.voiceGenderId),
             pitch = prefs.ttsPitch,
-            volume = prefs.ttsVolume
+            volume = prefs.ttsVolume,
+            slotMappings = prefs.getAllVoiceSlotMappings()
         )
         refreshSettings()
     }
@@ -1023,7 +1047,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             voiceName = prefs.ttsVoiceName,
             preferredGender = VoiceGender.fromId(prefs.voiceGenderId),
             pitch = pitch,
-            volume = prefs.ttsVolume
+            volume = prefs.ttsVolume,
+            slotMappings = prefs.getAllVoiceSlotMappings()
         )
         refreshSettings()
     }
@@ -1035,7 +1060,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             voiceName = prefs.ttsVoiceName,
             preferredGender = VoiceGender.fromId(prefs.voiceGenderId),
             pitch = prefs.ttsPitch,
-            volume = volume
+            volume = volume,
+            slotMappings = prefs.getAllVoiceSlotMappings()
         )
         refreshSettings()
     }
@@ -1052,21 +1078,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             voiceName = voiceName,
             preferredGender = VoiceGender.fromId(prefs.voiceGenderId),
             pitch = prefs.ttsPitch,
-            volume = prefs.ttsVolume
+            volume = prefs.ttsVolume,
+            slotMappings = prefs.getAllVoiceSlotMappings()
         )
+        refreshSettings()
+    }
+
+    fun updateVoiceSlotMapping(slot: VoiceSlot, voiceName: String) {
+        prefs.setVoiceForSlot(slot.key, voiceName)
+        voiceManager.updateSlotMappings(prefs.getAllVoiceSlotMappings())
         refreshSettings()
     }
 
     fun updateVoiceGender(gender: VoiceGender) {
         prefs.voiceGenderId = gender.id
-        // Clear manual voice override so gender preference actually selects the best matching voice
         prefs.ttsVoiceName = ""
         voiceManager.applyTtsSettings(
             rate = prefs.ttsSpeechRate,
             voiceName = "",
             preferredGender = gender,
             pitch = prefs.ttsPitch,
-            volume = prefs.ttsVolume
+            volume = prefs.ttsVolume,
+            slotMappings = prefs.getAllVoiceSlotMappings()
         )
         refreshSettings()
     }
@@ -1350,10 +1383,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshSettings()
     }
 
+    fun updateUiLanguage(lang: AppUiLanguage) {
+        prefs.uiLanguage = lang
+        refreshSettings()
+    }
+
     fun updateLanguage(lang: AssistantLanguage) {
+        // Keep voice gender & 6-slot mappings strictly unchanged when response language changes
         prefs.language = lang
         refreshSettings()
-        // Immediately apply language switch if actively listening in Live Voice
         if (_liveVoiceActive.value && voiceManager.state.value.isListening) {
             voiceManager.stopListening()
             startVoiceInputAndSend(startDelayMs = 200L)
@@ -1438,37 +1476,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setImageEditSourceFromFile(path: String, label: String = "Photo") {
+        viewModelScope.launch {
+            val bmp = FileAttachmentHelper.loadBitmapFromPath(path)
+            if (bmp != null) {
+                _imageEditBitmap.value = bmp
+                _imageEditLabel.value = label
+            } else {
+                emitToast("Unable to load selected photo.")
+            }
+        }
+    }
+
     fun clearImageEditSource() {
         _imageEditBitmap.value = null
         _imageEditLabel.value = ""
     }
 
-    fun generateImage(prompt: String) {
+    fun retryLastImageAction() {
+        if (lastImagePrompt.isNotBlank()) {
+            generateImage(lastImagePrompt, isEditMode = lastImageWasEdit)
+        }
+    }
+
+    fun generateImage(prompt: String, isEditMode: Boolean = _imageEditBitmap.value != null) {
         val clean = prompt.trim()
         if (clean.isBlank()) {
-            emitToast("Enter an image prompt first.")
+            emitToast("Please enter your prompt first.")
             return
         }
+        val sourceBitmap = if (isEditMode) _imageEditBitmap.value else null
+        if (isEditMode && sourceBitmap == null) {
+            emitToast("Please take or choose a photo first.")
+            return
+        }
+        lastImagePrompt = clean
+        lastImageWasEdit = isEditMode
+
         viewModelScope.launch {
             _imageStudioState.value = ImageStudioUiState.Loading
             try {
                 val created = repository.generateOrEditImage(
                     prompt = clean,
-                    inputBitmap = _imageEditBitmap.value
+                    inputBitmap = sourceBitmap
                 )
                 _imageStudioState.value = ImageStudioUiState.Success(created)
                 emitToast("Image ready")
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Image generation timed out", e)
                 _imageStudioState.value = ImageStudioUiState.Error(
-                    "Image generation timed out after 60 seconds. Please retry."
+                    errorType = ImageStudioErrorType.NETWORK_ERROR,
+                    message = "The request timed out after 60 seconds. Check your connection and try again.",
+                    isEdit = isEditMode
                 )
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: ImageStudioException) {
+                Log.e(TAG, "Image Studio error [${e.errorType}]", e)
+                _imageStudioState.value = ImageStudioUiState.Error(
+                    errorType = e.errorType,
+                    message = e.message,
+                    isEdit = isEditMode
+                )
             } catch (e: Exception) {
                 Log.e(TAG, "Image generation failed", e)
+                val errorType = classifyImageError(e.localizedMessage, isEdit = isEditMode)
                 _imageStudioState.value = ImageStudioUiState.Error(
-                    e.localizedMessage ?: "Image generation failed."
+                    errorType = errorType,
+                    message = e.localizedMessage?.ifBlank { null }
+                        ?: if (isEditMode) "Image editing failed. Please try again." else "Image generation failed. Please try again.",
+                    isEdit = isEditMode
                 )
             }
         }
@@ -1482,8 +1559,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             FileAttachmentHelper.exportBitmapToGallery(getApplication(), bitmap, item.prompt)
-                .onSuccess { emitToast("Saved to Gallery") }
+                .onSuccess { emitToast("Image saved to Gallery") }
                 .onFailure { emitToast(it.localizedMessage ?: "Save failed") }
+        }
+    }
+
+    fun shareGeneratedImage(item: GeneratedImageEntity, context: Context) {
+        val uri = FileAttachmentHelper.getShareableImageUri(context, item.localPath)
+        if (uri == null) {
+            emitToast("Unable to share this image right now.")
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, item.prompt.take(180))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, "Share Image").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        } catch (_: Exception) {
+            emitToast("Unable to share this image right now.")
         }
     }
 
@@ -1493,7 +1592,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if ((_imageStudioState.value as? ImageStudioUiState.Success)?.image?.id == item.id) {
                 _imageStudioState.value = ImageStudioUiState.Idle
             }
-            emitToast("Deleted from gallery")
+            emitToast("Image deleted")
         }
     }
 
@@ -1506,6 +1605,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun readSettingsSnapshot() = SettingsSnapshot(
+        uiLanguage = prefs.uiLanguage,
         themeMode = prefs.themeMode,
         accentColor = prefs.accentColor,
         fontScale = prefs.fontScale,
@@ -1539,7 +1639,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         voiceEnabled = prefs.voiceEnabled,
         autoSpeakEnabled = prefs.autoSpeakEnabled,
         continuousLiveVoiceEnabled = prefs.continuousLiveVoiceEnabled,
-        voiceGender = VoiceGender.fromId(prefs.voiceGenderId)
+        voiceGender = VoiceGender.fromId(prefs.voiceGenderId),
+        voiceSlotMappings = prefs.getAllVoiceSlotMappings()
     )
 
     private fun buildConversationTitle(prompt: String, attachmentName: String?): String {

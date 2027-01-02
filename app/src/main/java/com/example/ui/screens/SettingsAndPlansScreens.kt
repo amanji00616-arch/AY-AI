@@ -79,13 +79,16 @@ import androidx.compose.ui.unit.dp
 import com.example.core.AppAccentColor
 import com.example.core.AppFontScale
 import com.example.core.AppThemeMode
+import com.example.core.AppUiLanguage
 import com.example.core.AssistantLanguage
 import com.example.core.AssistantTone
 import com.example.core.ChatBubbleStyle
+import com.example.core.LocalAppStrings
 import com.example.core.PersonalityStyle
 import com.example.core.ResponseLength
 import com.example.core.WebSearchProvider
 import com.example.data.voice.VoiceGender
+import com.example.data.voice.VoiceSlot
 import com.example.data.voice.VoiceUiState
 import com.example.ui.SettingsSnapshot
 import com.example.ui.components.AyBrandGradientBackground
@@ -116,6 +119,7 @@ fun SettingsScreen(
     onUpdateChatStyle: (ChatBubbleStyle) -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
     onToggleLowDataMode: (Boolean) -> Unit,
+    onUpdateUiLanguage: (AppUiLanguage) -> Unit,
     onUpdateLanguage: (AssistantLanguage) -> Unit,
     onUpdateTone: (AssistantTone) -> Unit,
     onUpdatePersonalityStyle: (PersonalityStyle) -> Unit,
@@ -129,6 +133,7 @@ fun SettingsScreen(
     onToggleVoiceEnabled: (Boolean) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
     onUpdateVoiceGender: (VoiceGender) -> Unit,
+    onUpdateVoiceSlotMapping: (VoiceSlot, String) -> Unit,
     onTestVoice: () -> Unit,
     onStopSpeaking: () -> Unit,
     onRefreshVoices: () -> Unit,
@@ -136,17 +141,17 @@ fun SettingsScreen(
     onUpdateTtsRate: (Float) -> Unit,
     onUpdateTtsPitch: (Float) -> Unit,
     onUpdateTtsVolume: (Float) -> Unit,
-    onUpdateTtsVoice: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onUpdateTtsVoice: (String) -> Unit,
     onSaveWebSearch: (WebSearchProvider, String?, String) -> Unit,
     onClearAllData: () -> Unit
 ) {
     BackHandler { onBack() }
 
+    val strings = LocalAppStrings.current
     var searchProvider by remember(settings.webSearchProvider) { mutableStateOf(settings.webSearchProvider) }
     var searchApiKey by remember { mutableStateOf("") }
     var searchCx by remember(settings.webSearchCx) { mutableStateOf(settings.webSearchCx) }
     var showSearchKey by remember { mutableStateOf(false) }
-    var voiceDropdownExpanded by remember { mutableStateOf(false) }
     var confirmWipe by remember { mutableStateOf(false) }
 
     var showAdvancedAppearance by remember { mutableStateOf(false) }
@@ -163,11 +168,11 @@ fun SettingsScreen(
                     navigationIcon = {
                         if (showMenuButton) {
                             IconButton(onClick = onOpenMenu) {
-                                Icon(Icons.Rounded.Menu, contentDescription = "Open menu")
+                                Icon(Icons.Rounded.Menu, contentDescription = strings.openMenu)
                             }
                         }
                     },
-                    title = { Text("Settings", fontWeight = FontWeight.SemiBold) }
+                    title = { Text(strings.settingsTitle, fontWeight = FontWeight.SemiBold) }
                 )
             }
         ) { innerPadding ->
@@ -179,11 +184,38 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // 0. APP LANGUAGE (interface localization — separate from AI response language)
+                item {
+                    SettingsCard(
+                        title = strings.appLanguageTitle,
+                        subtitle = strings.appLanguageSubtitle,
+                        accentColor = SkyBlue,
+                        modifier = Modifier.widthIn(max = 600.dp)
+                    ) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(AppUiLanguage.entries, key = { it.id }) { lang ->
+                                FilterChip(
+                                    selected = settings.uiLanguage == lang,
+                                    onClick = { onUpdateUiLanguage(lang) },
+                                    label = { Text(lang.nativeLabel) },
+                                    modifier = Modifier.testTag("app_language_chip_${lang.id}")
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = strings.appLanguageNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
                 // 1. APPEARANCE
                 item {
                     SettingsCard(
-                        title = "Appearance",
-                        subtitle = "Choose colors, theme, and text size.",
+                        title = strings.appearanceTitle,
+                        subtitle = strings.appearanceSubtitle,
                         accentColor = ElectricBlue,
                         modifier = Modifier.widthIn(max = 600.dp)
                     ) {
@@ -259,62 +291,143 @@ fun SettingsScreen(
                 // 2. VOICE
                 item {
                     SettingsCard(
-                        title = "Voice",
-                        subtitle = "Control Live Voice speaking and language.",
+                        title = strings.voiceSectionTitle,
+                        subtitle = strings.voiceSectionSubtitle,
                         accentColor = GalaxyCyan,
                         modifier = Modifier.widthIn(max = 600.dp)
                     ) {
                         SimpleSwitchRow(
-                            title = "Voice output (Speaker)",
-                            description = "Allow AY AI to read replies aloud.",
+                            title = strings.voiceRepliesOnOff,
+                            description = strings.voiceRepliesDesc,
                             checked = settings.voiceEnabled,
                             testTag = "voice_enabled_switch",
                             onCheckedChange = onToggleVoiceEnabled
                         )
                         Spacer(Modifier.height(8.dp))
                         SimpleSwitchRow(
-                            title = "Auto-speak replies",
-                            description = "Read every AI reply out loud automatically.",
+                            title = strings.autoSpeakReplies,
+                            description = strings.autoSpeakDesc,
                             checked = settings.autoSpeakEnabled,
                             enabled = settings.voiceEnabled,
                             testTag = "auto_speak_switch",
                             onCheckedChange = onToggleAutoSpeak
                         )
                         Spacer(Modifier.height(10.dp))
-                        Text("Voice style", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            strings.voiceGenderTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Spacer(Modifier.height(6.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(VoiceGender.entries) { g ->
+                            items(VoiceGender.entries, key = { it.id }) { g ->
+                                val label = when (g) {
+                                    VoiceGender.MALE -> strings.genderMale
+                                    VoiceGender.FEMALE -> strings.genderFemale
+                                    VoiceGender.AUTO -> strings.genderDeviceDefault
+                                }
                                 FilterChip(
                                     selected = settings.voiceGender == g,
                                     onClick = { onUpdateVoiceGender(g) },
-                                    label = { Text(g.label.substringBefore(" (")) }
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("voice_gender_chip_${g.id}")
                                 )
                             }
                         }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = strings.voiceGenderNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
                         Spacer(Modifier.height(10.dp))
+                        Text(
+                            strings.responseLanguageTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(AssistantLanguage.entries, key = { it.id }) { lang ->
+                                val label = when (lang) {
+                                    AssistantLanguage.AUTO -> strings.respLangAuto
+                                    AssistantLanguage.ENGLISH -> strings.respLangEnglish
+                                    AssistantLanguage.HINDI -> strings.respLangHindi
+                                    AssistantLanguage.HINGLISH -> strings.respLangHinglish
+                                }
+                                FilterChip(
+                                    selected = settings.language == lang,
+                                    onClick = { onUpdateLanguage(lang) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(strings.speechSpeed, style = MaterialTheme.typography.bodyMedium)
+                            Text(String.format("%.1fx", settings.ttsSpeechRate), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Slider(value = settings.ttsSpeechRate, onValueChange = onUpdateTtsRate, valueRange = 0.6f..1.8f)
+
+                        Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = onTestVoice,
                                 enabled = settings.voiceEnabled && voiceState.ttsReady,
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Test Voice") }
-                            OutlinedButton(onClick = onStopSpeaking, modifier = Modifier.weight(0.7f)) {
-                                Text("Stop")
-                            }
+                                modifier = Modifier.weight(1f).testTag("voice_preview_button")
+                            ) { Text(strings.voicePreview, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            OutlinedButton(
+                                onClick = onStopSpeaking,
+                                modifier = Modifier.weight(0.85f).testTag("stop_speaking_button")
+                            ) { Text(strings.stopSpeaking, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
+
+                        if (!voiceState.voiceError.isNullOrBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = voiceState.voiceError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        } else if (voiceState.voiceFallbackNotice.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = voiceState.voiceFallbackNotice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarningAmber
+                            )
+                        }
+
                         ExpandToggleRow(
-                            label = if (showAdvancedVoice) "Hide advanced voice settings" else "Advanced voice settings",
+                            label = if (showAdvancedVoice) strings.hideAdvancedVoiceSettings else strings.advancedVoiceSettings,
                             expanded = showAdvancedVoice,
                             onClick = { showAdvancedVoice = !showAdvancedVoice }
                         )
                         AnimatedVisibility(visible = showAdvancedVoice) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Speech speed", style = MaterialTheme.typography.bodyMedium)
-                                    Text(String.format("%.1fx", settings.ttsSpeechRate), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                // Current locked-gender status across all three response languages
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            "Active Voices (${settings.voiceGender.label})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text("English: ${voiceState.activeEnglishVoiceSummary}", style = MaterialTheme.typography.bodySmall)
+                                        Text("Hindi: ${voiceState.activeHindiVoiceSummary}", style = MaterialTheme.typography.bodySmall)
+                                        Text("Hinglish: ${voiceState.activeHinglishVoiceSummary}", style = MaterialTheme.typography.bodySmall)
+                                    }
                                 }
-                                Slider(value = settings.ttsSpeechRate, onValueChange = onUpdateTtsRate, valueRange = 0.6f..1.8f)
+
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("Voice pitch", style = MaterialTheme.typography.bodyMedium)
                                     Text(String.format("%.2fx", settings.ttsPitch), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -326,51 +439,88 @@ fun SettingsScreen(
                                 }
                                 Slider(value = settings.ttsVolume, onValueChange = onUpdateTtsVolume, valueRange = 0.1f..1.0f)
 
-                                if (voiceState.availableVoices.isNotEmpty()) {
-                                    val selectedLabel = voiceState.availableVoices
-                                        .firstOrNull { it.name == settings.ttsVoiceName }
-                                        ?.displayLabel ?: "System Default Voice"
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text(
+                                    strings.voiceMappingTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    strings.voiceMappingSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                VoiceSlot.entries.forEach { slot ->
+                                    val eligibleVoices = remember(voiceState.availableVoices, slot) {
+                                        voiceState.availableVoices.filter { v ->
+                                            val langOk = when (slot.langKey) {
+                                                "hi" -> v.languageKey == "hi"
+                                                "en" -> v.languageKey == "en"
+                                                else -> v.languageKey == "hi" || v.languageKey == "en"
+                                            }
+                                            val genderOk = v.detectedGender == slot.genderKey || v.detectedGender == "unknown"
+                                            langOk && genderOk
+                                        }
+                                    }
+                                    var expanded by remember(slot.key) { mutableStateOf(false) }
+                                    val savedName = settings.voiceSlotMappings[slot.key].orEmpty()
+                                    val currentLabel = eligibleVoices
+                                        .firstOrNull { it.name == savedName }
+                                        ?.displayLabel ?: "Auto (matching ${slot.genderKey} voice)"
+
                                     ExposedDropdownMenuBox(
-                                        expanded = voiceDropdownExpanded,
-                                        onExpandedChange = { voiceDropdownExpanded = it }
+                                        expanded = expanded,
+                                        onExpandedChange = { expanded = it }
                                     ) {
                                         OutlinedTextField(
-                                            value = selectedLabel,
+                                            value = currentLabel,
                                             onValueChange = {},
                                             readOnly = true,
-                                            label = { Text("Device voice") },
-                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceDropdownExpanded) },
+                                            label = { Text(slot.label) },
+                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                                         )
                                         ExposedDropdownMenu(
-                                            expanded = voiceDropdownExpanded,
-                                            onDismissRequest = { voiceDropdownExpanded = false }
+                                            expanded = expanded,
+                                            onDismissRequest = { expanded = false }
                                         ) {
                                             DropdownMenuItem(
-                                                text = { Text("System Default Voice") },
-                                                onClick = { onUpdateTtsVoice(""); voiceDropdownExpanded = false }
+                                                text = { Text("Auto (matching ${slot.genderKey} voice)") },
+                                                onClick = {
+                                                    onUpdateVoiceSlotMapping(slot, "")
+                                                    expanded = false
+                                                }
                                             )
-                                            voiceState.availableVoices.forEach { v ->
+                                            if (eligibleVoices.isEmpty()) {
                                                 DropdownMenuItem(
-                                                    text = { Text(v.displayLabel) },
-                                                    onClick = { onUpdateTtsVoice(v.name); voiceDropdownExpanded = false }
+                                                    text = { Text("No ${slot.genderKey} voice installed") },
+                                                    onClick = { expanded = false },
+                                                    enabled = false
+                                                )
+                                            }
+                                            eligibleVoices.forEach { v ->
+                                                DropdownMenuItem(
+                                                    text = { Text(v.displayLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                    onClick = {
+                                                        onUpdateVoiceSlotMapping(slot, v.name)
+                                                        expanded = false
+                                                    }
                                                 )
                                             }
                                         }
                                     }
                                 }
+
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = onRefreshVoices, modifier = Modifier.weight(1f)) { Text("Refresh Voices") }
-                                    OutlinedButton(onClick = onOpenDeviceTtsSettings, modifier = Modifier.weight(1f)) { Text("Install Voices") }
-                                }
-                                if (voiceState.voiceFallbackNotice.isNotBlank()) {
-                                    Text(
-                                        voiceState.voiceFallbackNotice,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = WarningAmber
-                                    )
+                                    OutlinedButton(onClick = onRefreshVoices, modifier = Modifier.weight(1f)) {
+                                        Text(strings.refreshVoices, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    OutlinedButton(onClick = onOpenDeviceTtsSettings, modifier = Modifier.weight(1f)) {
+                                        Text(strings.installVoices, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
                         }
@@ -380,8 +530,8 @@ fun SettingsScreen(
                 // 3. AI MODELS AND API
                 item {
                     SettingsCard(
-                        title = "AI Models and API",
-                        subtitle = "Manage your AI provider, language, and reply style.",
+                        title = strings.aiModelsSectionTitle,
+                        subtitle = strings.aiModelsSectionSubtitle,
                         accentColor = RoyalPurple,
                         modifier = Modifier.widthIn(max = 600.dp)
                     ) {
@@ -391,14 +541,20 @@ fun SettingsScreen(
                             onClick = onOpenApiProviders
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 8.dp))
-                        Text("Default language", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(strings.responseLanguageTitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(6.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(AssistantLanguage.entries) { lang ->
+                                val label = when (lang) {
+                                    AssistantLanguage.AUTO -> strings.respLangAuto
+                                    AssistantLanguage.ENGLISH -> strings.respLangEnglish
+                                    AssistantLanguage.HINDI -> strings.respLangHindi
+                                    AssistantLanguage.HINGLISH -> strings.respLangHinglish
+                                }
                                 FilterChip(
                                     selected = settings.language == lang,
                                     onClick = { onUpdateLanguage(lang) },
-                                    label = { Text(lang.label) }
+                                    label = { Text(label) }
                                 )
                             }
                         }
@@ -508,7 +664,7 @@ fun SettingsScreen(
                 // 4. MEMORY
                 item {
                     SettingsCard(
-                        title = "Memory",
+                        title = strings.memorySectionTitle,
                         subtitle = "Help the assistant remember helpful preferences.",
                         accentColor = SkyBlue,
                         modifier = Modifier.widthIn(max = 600.dp)
@@ -526,7 +682,7 @@ fun SettingsScreen(
                 // 5. PRIVACY
                 item {
                     SettingsCard(
-                        title = "Privacy",
+                        title = strings.privacySectionTitle,
                         subtitle = "Your chats, notes, and API keys stay on this device.",
                         accentColor = GalaxyTeal,
                         modifier = Modifier.widthIn(max = 600.dp)
@@ -561,7 +717,7 @@ fun SettingsScreen(
                 // 6. ABOUT
                 item {
                     SettingsCard(
-                        title = "About",
+                        title = strings.aboutSectionTitle,
                         subtitle = "App information and help.",
                         accentColor = ElectricBlue,
                         modifier = Modifier.widthIn(max = 600.dp)

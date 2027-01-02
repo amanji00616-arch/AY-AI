@@ -4,15 +4,19 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import com.example.data.ai.AttachedPayload
 import com.example.data.local.AttachmentType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 
@@ -141,11 +145,34 @@ object FileAttachmentHelper {
             }
         }
 
+    fun createCameraCaptureFile(context: Context): File {
+        val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+        return File(dir, "cam_${System.currentTimeMillis()}.jpg")
+    }
+
+    fun createCameraCaptureUri(context: Context, file: File): Uri =
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+
+    fun getShareableImageUri(context: Context, localPath: String): Uri? {
+        val file = File(localPath)
+        if (!file.exists()) return null
+        return try {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun loadBitmapFromPath(path: String): Bitmap? {
         if (path.isBlank()) return null
         val file = File(path)
         if (!file.exists()) return null
-        return BitmapFactory.decodeFile(path)
+        return try {
+            val bytes = file.readBytes()
+            decodeScaledBitmap(bytes, maxDim = 1440)
+        } catch (_: Exception) {
+            BitmapFactory.decodeFile(path)
+        }
     }
 
     suspend fun saveGeneratedImage(context: Context, bitmap: Bitmap): File =
@@ -258,7 +285,34 @@ object FileAttachmentHelper {
             sample *= 2
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        return applyExifOrientation(bytes, decoded)
+    }
+
+    private fun applyExifOrientation(bytes: ByteArray, bitmap: Bitmap): Bitmap {
+        return try {
+            val exif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                ExifInterface(ByteArrayInputStream(bytes))
+            } else {
+                return bitmap
+            }
+            val orientation = exif.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+                else -> return bitmap
+            }
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        } catch (_: Exception) {
+            bitmap
+        }
     }
 
     private fun queryDisplayName(context: Context, uri: Uri): String? {

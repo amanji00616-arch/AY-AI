@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.core.AssistantLanguage
+import com.example.core.LocalAppStrings
 import com.example.data.local.MessageEntity
 import com.example.data.voice.SpeechPlaybackStatus
 import com.example.data.voice.VoiceGender
@@ -157,6 +158,7 @@ fun VoiceAssistantControlsPanel(
 ) {
     val context = LocalContext.current
     val tokens = LocalGalaxyTokens.current
+    val strings = LocalAppStrings.current
     var voiceMenuExpanded by remember { mutableStateOf(false) }
 
     // System RecognizerIntent fallback for Android devices/WebViews without embedded SpeechRecognizer binding
@@ -176,10 +178,10 @@ fun VoiceAssistantControlsPanel(
                 try {
                     fallbackSpeechLauncher.launch(buildRecognizerIntent(settings.language.speechTag))
                 } catch (_: Exception) {
-                    onToast("Unable to open device speech recognition.")
+                    onToast(strings.speechRecognitionUnavailable)
                 }
             } else {
-                onToast("Speech recognition is not available on this device.")
+                onToast(strings.speechRecognitionUnavailable)
             }
         }
     }
@@ -190,7 +192,7 @@ fun VoiceAssistantControlsPanel(
         if (granted) {
             launchVoiceNow()
         } else {
-            onToast("Microphone permission is required for live voice input.")
+            onToast(strings.micPermissionDenied)
         }
     }
 
@@ -511,17 +513,22 @@ fun VoiceAssistantControlsPanel(
 
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Voice Style",
+                    strings.voiceGenderTitle,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(VoiceGender.entries, key = { it.id }) { g ->
+                        val label = when (g) {
+                            VoiceGender.MALE -> strings.genderMale
+                            VoiceGender.FEMALE -> strings.genderFemale
+                            VoiceGender.AUTO -> strings.genderDeviceDefault
+                        }
                         FilterChip(
                             selected = settings.voiceGender == g,
                             onClick = { onUpdateVoiceGender(g) },
-                            label = { Text(g.label.substringBefore(" (")) }
+                            label = { Text(label) }
                         )
                     }
                 }

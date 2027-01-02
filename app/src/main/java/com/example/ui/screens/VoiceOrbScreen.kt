@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -53,8 +54,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -89,6 +92,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.AssistantLanguage
 import com.example.core.ConnectionStatus
+import com.example.core.LocalAppStrings
 import com.example.data.local.MessageEntity
 import com.example.data.voice.SpeechPlaybackStatus
 import com.example.data.voice.VoiceGender
@@ -147,8 +151,12 @@ fun VoiceOrbScreen(
     onToggleSpeakLast: () -> Unit,
     onClearError: () -> Unit,
     onUpdateLanguage: (AssistantLanguage) -> Unit,
+    onToggleVoiceEnabled: (Boolean) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
     onUpdateVoiceGender: (VoiceGender) -> Unit,
+    onUpdateTtsRate: (Float) -> Unit,
+    onTestVoice: () -> Unit,
+    onStopSpeaking: () -> Unit,
     onUpdateTtsVoice: (String) -> Unit,
     onOpenChat: () -> Unit,
     onToast: (String) -> Unit
@@ -166,6 +174,7 @@ fun VoiceOrbScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val strings = LocalAppStrings.current
 
     // Keep screen awake during hands-free voice chat and clean up mic/TTS on exit or backgrounding.
     DisposableEffect(view) {
@@ -213,10 +222,10 @@ fun VoiceOrbScreen(
                         )
                     )
                 } catch (_: Exception) {
-                    onToast("Unable to open device speech recognition.")
+                    onToast(strings.speechRecognitionUnavailable)
                 }
             } else {
-                onToast("Speech recognition is not available on this device.")
+                onToast(strings.speechRecognitionUnavailable)
             }
         }
     }
@@ -225,7 +234,7 @@ fun VoiceOrbScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) launchVoiceNow()
-        else onToast("Microphone permission is needed to talk with AY AI.")
+        else onToast(strings.micPermissionDenied)
     }
 
     val triggerMic = {
@@ -304,7 +313,7 @@ fun VoiceOrbScreen(
                     },
                     title = {
                         Text(
-                            text = "Live Voice",
+                            text = strings.liveVoiceTitle,
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
                         )
                     },
@@ -690,7 +699,7 @@ fun VoiceOrbScreen(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Text("Back to Chat", style = MaterialTheme.typography.labelLarge)
+                            Text(strings.backToChat, style = MaterialTheme.typography.labelLarge)
                         }
                     }
 
@@ -702,7 +711,7 @@ fun VoiceOrbScreen(
                         modifier = Modifier.testTag("live_voice_options_toggle")
                     ) {
                         Text(
-                            text = if (showAdvancedVoice) "Hide voice options" else "Voice options",
+                            text = if (showAdvancedVoice) strings.hideVoiceOptions else strings.voiceOptions,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -760,20 +769,81 @@ fun VoiceOrbScreen(
                             }
 
                             Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                    Text(strings.voiceRepliesOnOff, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        strings.voiceRepliesDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = settings.voiceEnabled,
+                                    onCheckedChange = onToggleVoiceEnabled
+                                )
+                            }
+
+                            Spacer(Modifier.height(12.dp))
                             Text(
-                                "Voice style",
+                                strings.voiceGenderTitle,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(Modifier.height(6.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(VoiceGender.entries, key = { it.id }) { g ->
+                                    val label = when (g) {
+                                        VoiceGender.MALE -> strings.genderMale
+                                        VoiceGender.FEMALE -> strings.genderFemale
+                                        VoiceGender.AUTO -> strings.genderDeviceDefault
+                                    }
                                     FilterChip(
                                         selected = settings.voiceGender == g,
                                         onClick = { onUpdateVoiceGender(g) },
-                                        label = { Text(g.label.substringBefore(" (")) }
+                                        label = { Text(label) }
                                     )
                                 }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(strings.speechSpeed, style = MaterialTheme.typography.bodyMedium)
+                                Text(String.format("%.1fx", settings.ttsSpeechRate), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            }
+                            Slider(value = settings.ttsSpeechRate, onValueChange = onUpdateTtsRate, valueRange = 0.6f..1.8f)
+
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onTestVoice,
+                                    enabled = settings.voiceEnabled && voiceState.ttsReady,
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(strings.voicePreview, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                OutlinedButton(
+                                    onClick = onStopSpeaking,
+                                    modifier = Modifier.weight(0.85f)
+                                ) { Text(strings.stopSpeaking, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            }
+
+                            if (!voiceState.voiceError.isNullOrBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = voiceState.voiceError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ErrorCoral
+                                )
+                            } else if (voiceState.voiceFallbackNotice.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = voiceState.voiceFallbackNotice,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SoftGold
+                                )
                             }
 
                             if (voiceState.availableVoices.isNotEmpty()) {

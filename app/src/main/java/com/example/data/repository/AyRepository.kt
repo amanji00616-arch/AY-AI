@@ -85,14 +85,28 @@ class AyRepository(
         } else {
             val allProviders = dao.getProvidersList()
             val builtIn = allProviders.firstOrNull { it.isBuiltIn }
-            if (builtIn != null && (builtIn.lastTestStatus != status || builtIn.lastTestMessage != statusMessage)) {
-                dao.updateProvider(
-                    builtIn.copy(
-                        lastTestStatus = status,
-                        lastTestMessage = statusMessage,
-                        updatedAt = System.currentTimeMillis()
+            if (builtIn != null) {
+                val fixedImageModel = if (builtIn.imageModelId.isBlank() ||
+                    builtIn.imageModelId.equals("gemini-3.1-flash-image", ignoreCase = true)
+                ) {
+                    FirebaseAiService.DEFAULT_IMAGE_MODEL
+                } else {
+                    builtIn.imageModelId
+                }
+                if (builtIn.lastTestStatus != status ||
+                    builtIn.lastTestMessage != statusMessage ||
+                    builtIn.imageModelId != fixedImageModel
+                ) {
+                    dao.updateProvider(
+                        builtIn.copy(
+                            imageModelId = fixedImageModel,
+                            supportsImageGen = true,
+                            lastTestStatus = status,
+                            lastTestMessage = statusMessage,
+                            updatedAt = System.currentTimeMillis()
+                        )
                     )
-                )
+                }
             }
             val active = dao.getActiveProvider()
             if (active == null) {
@@ -440,19 +454,18 @@ class AyRepository(
                 modelId = provider.imageModelId.ifBlank { FirebaseAiService.DEFAULT_IMAGE_MODEL },
                 inputBitmap = inputBitmap
             )
-            ProviderType.OPENAI_COMPATIBLE, ProviderType.CUSTOM -> {
-                if (inputBitmap != null) {
-                    throw IllegalStateException(
-                        "Image editing with a reference image is currently supported on Built-in Gemini. Switch providers or generate from text."
-                    )
-                }
-                externalAi.generateImageOpenAiCompatible(provider, prompt)
-            }
-            ProviderType.GEMINI_REST -> {
-                throw IllegalStateException(
-                    "Direct image generation is configured for Built-in Gemini (Firebase AI) or OpenAI-compatible image models (e.g. gpt-image-1). Switch active provider in API Management."
+            ProviderType.OPENAI_COMPATIBLE, ProviderType.CUSTOM ->
+                externalAi.generateImageOpenAiCompatible(
+                    provider = provider,
+                    prompt = prompt,
+                    inputBitmap = inputBitmap
                 )
-            }
+            ProviderType.GEMINI_REST ->
+                externalAi.generateOrEditImageGeminiRest(
+                    provider = provider,
+                    prompt = prompt,
+                    inputBitmap = inputBitmap
+                )
         }
         val savedFile = FileAttachmentHelper.saveGeneratedImage(context, result.bitmap)
         val entity = GeneratedImageEntity(

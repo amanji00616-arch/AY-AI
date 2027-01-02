@@ -146,9 +146,13 @@ class AppPrefs(context: Context) {
             .ifBlank { DEFAULT_QUICK_ACTIONS }
         set(value) = prefs.edit().putString(KEY_DASH_QUICK_ACTIONS, value).apply()
 
+    var uiLanguage: AppUiLanguage
+        get() = AppUiLanguage.fromId(prefs.getString(KEY_UI_LANG, AppUiLanguage.ENGLISH.id))
+        set(value) { prefs.edit().putString(KEY_UI_LANG, value.id).commit() }
+
     var language: AssistantLanguage
         get() = AssistantLanguage.fromId(prefs.getString(KEY_LANG, AssistantLanguage.AUTO.id))
-        set(value) = prefs.edit().putString(KEY_LANG, value.id).apply()
+        set(value) { prefs.edit().putString(KEY_LANG, value.id).commit() }
 
     var tone: AssistantTone
         get() = AssistantTone.fromId(prefs.getString(KEY_TONE, AssistantTone.BALANCED.id))
@@ -227,7 +231,23 @@ class AppPrefs(context: Context) {
 
     var voiceGenderId: String
         get() = prefs.getString(KEY_VOICE_GENDER, "female").orEmpty().ifBlank { "female" }
-        set(value) = prefs.edit().putString(KEY_VOICE_GENDER, value).apply()
+        set(value) { prefs.edit().putString(KEY_VOICE_GENDER, value).commit() }
+
+    fun getVoiceForSlot(slotKey: String): String =
+        prefs.getString("tts_slot_$slotKey", "").orEmpty()
+
+    fun setVoiceForSlot(slotKey: String, voiceName: String) {
+        prefs.edit().putString("tts_slot_$slotKey", voiceName.trim()).commit()
+    }
+
+    fun getAllVoiceSlotMappings(): Map<String, String> = mapOf(
+        "en_male" to getVoiceForSlot("en_male"),
+        "en_female" to getVoiceForSlot("en_female"),
+        "hi_male" to getVoiceForSlot("hi_male"),
+        "hi_female" to getVoiceForSlot("hi_female"),
+        "hinglish_male" to getVoiceForSlot("hinglish_male"),
+        "hinglish_female" to getVoiceForSlot("hinglish_female")
+    )
 
     fun isWebSearchReady(): Boolean {
         val provider = webSearchProvider
@@ -257,6 +277,7 @@ class AppPrefs(context: Context) {
         private const val KEY_DASH_NOTES = "dash_show_notes"
         private const val KEY_DASH_RECENT = "dash_show_recent"
         private const val KEY_DASH_QUICK_ACTIONS = "dash_quick_actions"
+        private const val KEY_UI_LANG = "app_ui_language"
         private const val KEY_LANG = "assistant_language"
         private const val KEY_TONE = "assistant_tone"
         private const val KEY_MEMORY_ENABLED = "memory_enabled"

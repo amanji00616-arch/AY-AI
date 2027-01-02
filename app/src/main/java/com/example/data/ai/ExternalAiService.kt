@@ -14,12 +14,14 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class ExternalAiService(
@@ -306,64 +308,306 @@ class ExternalAiService(
             }
         }
 
+    private fun bitmapToPngBytes(bitmap: Bitmap, maxDim: Int = 1280): ByteArray {
+        val scaled = scaleBitmapIfLarge(bitmap, maxDim)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+        return out.toByteArray()
+    }
+
+    suspend fun generateOrEditImageGeminiRest(
+        provider: ApiProviderEntity,
+        prompt: String,
+        inputBitmap: Bitmap? = null
+    ): ImageGenResult = withContext(Dispatchers.IO) {
+        val isEdit = inputBitmap != null
+        val apiKey = try {
+            decryptKey(provider)
+        } catch (e: Exception) {
+            throw ImageStudioException(ImageStudioErrorType.INVALID_API_KEY, e.message ?: "API key is missing.")
+        }
+
+        val model = provider.imageModelId.trim()
+        if (model.isBlank() || isLikelyTextOnlyImageModel(model)) {
+            throw ImageStudioException(
+                ImageStudioErrorType.UNSUPPORTED_MODEL,
+                "No valid image model is configured for \"${provider.name}\". A text-only model (${provider.modelId}) cannot generate or edit images. Open API Settings and set an image model (for example: gemini-2.5-flash-image or imagen-3.0-generate-002)."
+            )
+        }
+
+        val base = provider.baseUrl.trimEnd('/').ifBlank { ProviderType.GEMINI_REST.defaultBaseUrl }
+
+        // Imagen models use :predict (text-to-image only)
+        if (model.lowercase().startsWith("imagen")) {
+            if (isEdit) {
+                throw ImageStudioException(
+                    ImageStudioErrorType.UNSUPPORTED_MODEL,
+                    "Model \"$model\" supports text-to-image generation only. Use a Gemini image model (e.g. gemini-2.5-flash-image) to edit photos."
+                )
+            }
+            val url = "$base/models/$model:predict"
+            val payload = JSONObject().apply {
+                put("instances", JSONArray().put(JSONObject().put("prompt", prompt)))
+                put("parameters", JSONObject().apply {
+                    put("sampleCount", 1)
+                    put("aspectRatio", "1:1")
+                })
+            }
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("x-goog-api-key", apiKey)
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
+            executeImageRequest(req, model, isEdit = false) { raw ->
+                val predictions = JSONObject(raw).optJSONArray("predictions")
+                val b64 = predictions?.optJSONObject(0)?.optString("bytesBase64Encoded").orEmpty()
+                if (b64.isBlank()) {
+                    throw ImageStudioException(ImageStudioErrorType.GENERATION_FAILED, "Imagen API returned no image bytes.")
+                }
+                decodeBase64Bitmap(b64)
+            }
+        } else {
+            val url = "$base/models/$model:generateContent"
+            val parts = JSONArray()
+            if (inputBitmap != null) {
+                parts.put(
+                    JSONObject().put(
+                        "inline_data",
+                        JSONObject().apply {
+                            put("mime_type", "image/jpeg")
+                            put("data", bitmapToBase64Jpeg(inputBitmap))
+                        }
+                    )
+                )
+                parts.put(
+                    JSONObject().put(
+                        "text",
+                        "Edit the provided photo according to this instruction while preserving the original subject unless changes are requested: $prompt"
+                    )
+                )
+            } else {
+                parts.put(JSONObject().put("text", prompt))
+            }
+
+            val payload = JSONObject().apply {
+                put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+                put("generationConfig", JSONObject().apply {
+                    put("responseModalities", JSONArray().put("IMAGE").put("TEXT"))
+                })
+            }
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("x-goog-api-key", apiKey)
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
+
+            executeImageRequest(req, model, isEdit = isEdit) { raw ->
+                val candidates = JSONObject(raw).optJSONArray("candidates")
+                val respParts = candidates?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?: throw ImageStudioException(
+                        if (isEdit) ImageStudioErrorType.EDIT_FAILED else ImageStudioErrorType.GENERATION_FAILED,
+                        "Gemini returned no image output for \"$model\"."
+                    )
+                var base64Data = ""
+                var fallbackText = ""
+                for (i in 0 until respParts.length()) {
+                    val p = respParts.optJSONObject(i) ?: continue
+                    val inline = p.optJSONObject("inlineData") ?: p.optJSONObject("inline_data")
+                    val data = inline?.optString("data").orEmpty()
+                    if (data.isNotBlank()) {
+                        base64Data = data
+                        break
+                    }
+                    val t = p.optString("text")
+                    if (t.isNotBlank()) fallbackText = t
+                }
+                if (base64Data.isBlank()) {
+                    throw ImageStudioException(
+                        if (isEdit) ImageStudioErrorType.EDIT_FAILED else ImageStudioErrorType.GENERATION_FAILED,
+                        if (fallbackText.isNotBlank()) {
+                            "Model returned text instead of an image: ${fallbackText.take(180)}"
+                        } else {
+                            "Model \"$model\" returned no image data. Confirm it supports image output."
+                        }
+                    )
+                }
+                decodeBase64Bitmap(base64Data)
+            }
+        }
+    }
+
     suspend fun generateImageOpenAiCompatible(
         provider: ApiProviderEntity,
-        prompt: String
+        prompt: String,
+        inputBitmap: Bitmap? = null
     ): ImageGenResult = withContext(Dispatchers.IO) {
-        val apiKey = decryptKey(provider)
+        val isEdit = inputBitmap != null
+        val apiKey = try {
+            decryptKey(provider)
+        } catch (e: Exception) {
+            throw ImageStudioException(ImageStudioErrorType.INVALID_API_KEY, e.message ?: "API key is missing.")
+        }
+
         val model = provider.imageModelId.trim()
-        if (model.isBlank()) {
-            throw IllegalStateException(
-                "No image model is configured for \"${provider.name}\". A text-only model cannot generate images. Configure an image model (e.g. gpt-image-1) or switch to Built-in Gemini."
+        if (model.isBlank() || isLikelyTextOnlyImageModel(model)) {
+            throw ImageStudioException(
+                ImageStudioErrorType.UNSUPPORTED_MODEL,
+                "No valid image model is configured for \"${provider.name}\". A text-only model (${provider.modelId}) cannot generate or edit images. Open API Settings and configure an image model (e.g. gpt-image-1)."
             )
         }
         val base = provider.baseUrl.trimEnd('/').ifBlank {
             ProviderType.OPENAI_COMPATIBLE.defaultBaseUrl
         }
-        val url = "$base/images/generations"
 
-        val payload = JSONObject().apply {
-            put("model", model)
-            put("prompt", prompt)
-            put("n", 1)
-            put("size", "1024x1024")
-            put("response_format", "b64_json")
+        if (inputBitmap != null) {
+            val editUrl = "$base/images/edits"
+            val pngBytes = bitmapToPngBytes(inputBitmap, maxDim = 1024)
+            val effectivePrompt =
+                "Preserve the original subject unless requested otherwise. $prompt"
+            val body = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("model", model)
+                .addFormDataPart("prompt", effectivePrompt)
+                .addFormDataPart("n", "1")
+                .addFormDataPart("size", "1024x1024")
+                .addFormDataPart(
+                    "image",
+                    "source.png",
+                    pngBytes.toRequestBody("image/png".toMediaType())
+                )
+                .build()
+
+            val httpReq = Request.Builder()
+                .url(editUrl)
+                .addHeader("Authorization", "Bearer $apiKey")
+                .post(body)
+                .build()
+
+            return@withContext executeImageRequest(httpReq, model, isEdit = true) { raw ->
+                parseOpenAiImagePayload(raw, isEdit = true)
+            }
         }
 
-        val httpReq = Request.Builder()
-            .url(url)
-            .addHeader("Authorization", "Bearer $apiKey")
-            .addHeader("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
+        val genUrl = "$base/images/generations"
+        val isGptImage = model.lowercase().startsWith("gpt-image")
 
-        client.newCall(httpReq).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException(parseApiError(response.code, raw))
-            }
-            val dataObj = JSONObject(raw).optJSONArray("data")?.optJSONObject(0)
-                ?: throw IllegalStateException("Image API returned no image data.")
-            val b64 = dataObj.optString("b64_json")
-            if (b64.isNotBlank()) {
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    ?: throw IllegalStateException("Could not decode returned image bytes.")
-                return@withContext ImageGenResult(bitmap = bitmap, modelUsed = model)
-            }
-            val imgUrl = dataObj.optString("url")
-            if (imgUrl.isNotBlank()) {
-                val dlReq = Request.Builder().url(imgUrl).get().build()
-                client.newCall(dlReq).execute().use { dlResp ->
-                    val imgBytes = dlResp.body?.bytes()
-                        ?: throw IllegalStateException("Failed to download generated image.")
-                    val bitmap = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size)
-                        ?: throw IllegalStateException("Could not decode downloaded image.")
-                    return@withContext ImageGenResult(bitmap = bitmap, modelUsed = model)
+        fun buildGenRequest(includeResponseFormat: Boolean): Request {
+            val payload = JSONObject().apply {
+                put("model", model)
+                put("prompt", prompt)
+                put("n", 1)
+                put("size", "1024x1024")
+                if (includeResponseFormat) {
+                    put("response_format", "b64_json")
                 }
             }
-            throw IllegalStateException("Image API response contained neither base64 data nor a URL.")
+            return Request.Builder()
+                .url(genUrl)
+                .addHeader("Authorization", "Bearer $apiKey")
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
         }
+
+        try {
+            executeImageRequest(buildGenRequest(includeResponseFormat = !isGptImage), model, isEdit = false) { raw ->
+                parseOpenAiImagePayload(raw, isEdit = false)
+            }
+        } catch (e: ImageStudioException) {
+            // Some OpenAI-compatible image models reject response_format with HTTP 400; retry once cleanly without it.
+            if (!isGptImage && e.message.contains("response_format", ignoreCase = true)) {
+                executeImageRequest(buildGenRequest(includeResponseFormat = false), model, isEdit = false) { raw ->
+                    parseOpenAiImagePayload(raw, isEdit = false)
+                }
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun executeImageRequest(
+        request: Request,
+        model: String,
+        isEdit: Boolean,
+        parser: (String) -> Bitmap
+    ): ImageGenResult {
+        try {
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val parsedMsg = parseApiError(response.code, raw)
+                    throw ImageStudioException(
+                        errorType = classifyImageError(parsedMsg, httpCode = response.code, isEdit = isEdit),
+                        message = parsedMsg
+                    )
+                }
+                val bitmap = parser(raw)
+                return ImageGenResult(bitmap = bitmap, modelUsed = model)
+            }
+        } catch (e: ImageStudioException) {
+            throw e
+        } catch (e: IOException) {
+            throw ImageStudioException(
+                errorType = ImageStudioErrorType.NETWORK_ERROR,
+                message = "Network error while connecting to the image provider. Check your internet connection and tap Try Again.",
+                cause = e
+            )
+        } catch (e: Exception) {
+            throw ImageStudioException(
+                errorType = if (isEdit) ImageStudioErrorType.EDIT_FAILED else ImageStudioErrorType.GENERATION_FAILED,
+                message = e.localizedMessage ?: "Failed to process image response.",
+                cause = e
+            )
+        }
+    }
+
+    private fun parseOpenAiImagePayload(raw: String, isEdit: Boolean): Bitmap {
+        val dataObj = JSONObject(raw).optJSONArray("data")?.optJSONObject(0)
+            ?: throw ImageStudioException(
+                if (isEdit) ImageStudioErrorType.EDIT_FAILED else ImageStudioErrorType.GENERATION_FAILED,
+                "Image API returned no image data."
+            )
+        val b64 = dataObj.optString("b64_json")
+        if (b64.isNotBlank()) {
+            return decodeBase64Bitmap(b64)
+        }
+        val imgUrl = dataObj.optString("url")
+        if (imgUrl.isNotBlank()) {
+            val dlReq = Request.Builder().url(imgUrl).get().build()
+            client.newCall(dlReq).execute().use { dlResp ->
+                if (!dlResp.isSuccessful) {
+                    throw ImageStudioException(
+                        ImageStudioErrorType.NETWORK_ERROR,
+                        "Failed to download generated image (HTTP ${dlResp.code})."
+                    )
+                }
+                val imgBytes = dlResp.body?.bytes()
+                    ?: throw ImageStudioException(ImageStudioErrorType.NETWORK_ERROR, "Downloaded image was empty.")
+                return BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size)
+                    ?: throw ImageStudioException(
+                        if (isEdit) ImageStudioErrorType.EDIT_FAILED else ImageStudioErrorType.GENERATION_FAILED,
+                        "Could not decode downloaded image."
+                    )
+            }
+        }
+        throw ImageStudioException(
+            if (isEdit) ImageStudioErrorType.EDIT_FAILED else ImageStudioErrorType.GENERATION_FAILED,
+            "Image API response contained neither image bytes nor a URL."
+        )
+    }
+
+    private fun decodeBase64Bitmap(base64Data: String): Bitmap {
+        val cleaned = base64Data.substringAfter("base64,", base64Data).trim()
+        val bytes = Base64.decode(cleaned, Base64.DEFAULT)
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: throw ImageStudioException(
+                ImageStudioErrorType.GENERATION_FAILED,
+                "Could not decode returned image bytes."
+            )
     }
 
     private fun parseApiError(code: Int, rawBody: String): String {

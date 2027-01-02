@@ -54,3 +54,68 @@ data class ChatCompletionRequest(
     val attachment: AttachedPayload? = null,
     val webContextBlock: String = ""
 )
+
+enum class ImageStudioErrorType {
+    INVALID_API_KEY,
+    UNSUPPORTED_MODEL,
+    INSUFFICIENT_QUOTA,
+    NETWORK_ERROR,
+    EDIT_FAILED,
+    CAMERA_PERMISSION_DENIED,
+    GENERATION_FAILED
+}
+
+class ImageStudioException(
+    val errorType: ImageStudioErrorType,
+    override val message: String,
+    cause: Throwable? = null
+) : IllegalStateException(message, cause)
+
+/**
+ * Identifies well-known text-only model IDs so Image Studio never misleads users by attempting
+ * to generate/edit images against a non-image model.
+ */
+fun isLikelyTextOnlyImageModel(modelId: String): Boolean {
+    val m = modelId.trim().lowercase()
+    if (m.isBlank()) return true
+    if ("image" in m || "imagen" in m || "banana" in m || "dall-e" in m || "flux" in m || "sdxl" in m || "stable-diffusion" in m) {
+        return false
+    }
+    return m.startsWith("gemini-4") ||
+        m.startsWith("gemini-3.5") ||
+        m.startsWith("gemini-3.8") ||
+        m.startsWith("gemini-2.5") ||
+        m.startsWith("gemini-2.0") ||
+        m.startsWith("gemini-1.5") ||
+        m.startsWith("gpt-4") ||
+        m.startsWith("gpt-3.5") ||
+        m.startsWith("o1") ||
+        m.startsWith("o3") ||
+        m.startsWith("llama") ||
+        m.startsWith("claude") ||
+        m.startsWith("mistral") ||
+        m.startsWith("deepseek")
+}
+
+fun classifyImageError(
+    rawMessage: String?,
+    httpCode: Int? = null,
+    isEdit: Boolean = false
+): ImageStudioErrorType {
+    val msg = rawMessage.orEmpty().lowercase()
+    return when {
+        httpCode == 401 || "invalid api key" in msg || "api_key_invalid" in msg || "api key not valid" in msg || "unauthorized" in msg ->
+            ImageStudioErrorType.INVALID_API_KEY
+        httpCode == 429 || "quota" in msg || "billing" in msg || "blaze" in msg || "rate limit" in msg || "resource_exhausted" in msg || "insufficient" in msg ->
+            ImageStudioErrorType.INSUFFICIENT_QUOTA
+        httpCode == 404 || "not supported" in msg || "unsupported" in msg || "does not support" in msg || "text-only" in msg || "modality" in msg || ("model" in msg && "not found" in msg) ->
+            ImageStudioErrorType.UNSUPPORTED_MODEL
+        "unknownhost" in msg || "unable to resolve host" in msg || "timeout" in msg || "timed out" in msg || "network" in msg || "connection" in msg || "socket" in msg || "offline" in msg ->
+            ImageStudioErrorType.NETWORK_ERROR
+        httpCode == 403 && ("api key" in msg || "key" in msg) ->
+            ImageStudioErrorType.INVALID_API_KEY
+        isEdit -> ImageStudioErrorType.EDIT_FAILED
+        else -> ImageStudioErrorType.GENERATION_FAILED
+    }
+}
+

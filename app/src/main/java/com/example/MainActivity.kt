@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -60,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.LocalAppStrings
+import com.example.core.appStringsFor
 import com.example.core.configureAppCheck
 import com.example.data.local.MessageRole
 import com.example.ui.AppDestination
@@ -115,14 +118,17 @@ class MainActivity : ComponentActivity() {
             val viewModel: MainViewModel = viewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 
-            AYAssistantTheme(
-                themeMode = settings.themeMode,
-                accentColor = settings.accentColor,
-                fontScale = settings.fontScale,
-                chatBubbleStyle = settings.chatBubbleStyle
-            ) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    AyAssistantApp(viewModel = viewModel)
+            val strings = remember(settings.uiLanguage) { appStringsFor(settings.uiLanguage) }
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                AYAssistantTheme(
+                    themeMode = settings.themeMode,
+                    accentColor = settings.accentColor,
+                    fontScale = settings.fontScale,
+                    chatBubbleStyle = settings.chatBubbleStyle
+                ) {
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        AyAssistantApp(viewModel = viewModel)
+                    }
                 }
             }
         }
@@ -277,8 +283,12 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                             onToggleSpeakLast = viewModel::toggleSpeakLastAssistantMessage,
                             onClearError = viewModel::clearVoiceError,
                             onUpdateLanguage = viewModel::updateLanguage,
+                            onToggleVoiceEnabled = viewModel::toggleVoiceEnabled,
                             onToggleAutoSpeak = viewModel::toggleAutoSpeak,
                             onUpdateVoiceGender = viewModel::updateVoiceGender,
+                            onUpdateTtsRate = viewModel::updateTtsRate,
+                            onTestVoice = viewModel::testVoice,
+                            onStopSpeaking = viewModel::stopSpeaking,
                             onUpdateTtsVoice = viewModel::updateTtsVoice,
                             onOpenChat = { viewModel.navigateTo(AppDestination.CHAT) },
                             onToast = viewModel::emitToast
@@ -413,10 +423,15 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                             onOpenMenu = openMenu,
                             onBack = { viewModel.navigateTo(AppDestination.CHAT) },
                             onPickEditImage = viewModel::setImageEditSource,
+                            onSetEditImageFromFile = viewModel::setImageEditSourceFromFile,
                             onClearEditImage = viewModel::clearImageEditSource,
                             onGenerate = viewModel::generateImage,
+                            onRetry = viewModel::retryLastImageAction,
+                            onOpenApiProviders = { viewModel.navigateTo(AppDestination.API_PROVIDERS) },
                             onSaveToGallery = viewModel::saveImageToGallery,
-                            onDeleteImage = viewModel::deleteGeneratedImage
+                            onShareImage = { img -> viewModel.shareGeneratedImage(img, context) },
+                            onDeleteImage = viewModel::deleteGeneratedImage,
+                            onToast = viewModel::emitToast
                         )
 
                         AppDestination.MEMORY -> MemoryVaultScreen(
@@ -478,6 +493,7 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                             onUpdateChatStyle = viewModel::updateChatStyle,
                             onToggleNotifications = viewModel::toggleNotifications,
                             onToggleLowDataMode = viewModel::toggleLowDataMode,
+                            onUpdateUiLanguage = viewModel::updateUiLanguage,
                             onUpdateLanguage = viewModel::updateLanguage,
                             onUpdateTone = viewModel::updateTone,
                             onUpdatePersonalityStyle = viewModel::updatePersonalityStyle,
@@ -491,6 +507,7 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                             onToggleVoiceEnabled = viewModel::toggleVoiceEnabled,
                             onToggleAutoSpeak = viewModel::toggleAutoSpeak,
                             onUpdateVoiceGender = viewModel::updateVoiceGender,
+                            onUpdateVoiceSlotMapping = viewModel::updateVoiceSlotMapping,
                             onTestVoice = viewModel::testVoice,
                             onStopSpeaking = viewModel::stopSpeaking,
                             onRefreshVoices = viewModel::refreshVoices,
@@ -547,18 +564,27 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                                 }
                             }
                         ) {
+                            val navStrings = LocalAppStrings.current
                             PRIMARY_NAV_ITEMS.forEach { item ->
                                 val selected = destination == item.destination
+                                val navLabel = when (item.destination) {
+                                    AppDestination.HOME -> navStrings.navHome
+                                    AppDestination.CHAT -> navStrings.navChat
+                                    AppDestination.VOICE_ORB -> navStrings.navVoice
+                                    AppDestination.HISTORY -> navStrings.navHistory
+                                    AppDestination.SETTINGS -> navStrings.navSettings
+                                    else -> item.label
+                                }
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { viewModel.navigateTo(item.destination) },
                                     icon = {
                                         Icon(
                                             if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = item.label
+                                            contentDescription = navLabel
                                         )
                                     },
-                                    label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    label = { Text(navLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     modifier = Modifier.testTag(item.testTag)
                                 )
                             }
@@ -571,24 +597,33 @@ private fun AyAssistantApp(viewModel: MainViewModel) {
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         bottomBar = {
                             if (isPrimaryBottomDestination) {
+                                val navStrings = LocalAppStrings.current
                                 NavigationBar(
                                     containerColor = MaterialTheme.colorScheme.surface,
                                     windowInsets = NavigationBarDefaults.windowInsets
                                 ) {
                                     PRIMARY_NAV_ITEMS.forEach { item ->
                                         val selected = destination == item.destination
+                                        val navLabel = when (item.destination) {
+                                            AppDestination.HOME -> navStrings.navHome
+                                            AppDestination.CHAT -> navStrings.navChat
+                                            AppDestination.VOICE_ORB -> navStrings.navVoice
+                                            AppDestination.HISTORY -> navStrings.navHistory
+                                            AppDestination.SETTINGS -> navStrings.navSettings
+                                            else -> item.label
+                                        }
                                         NavigationBarItem(
                                             selected = selected,
                                             onClick = { viewModel.navigateTo(item.destination) },
                                             icon = {
                                                 Icon(
                                                     if (selected) item.selectedIcon else item.unselectedIcon,
-                                                    contentDescription = item.label
+                                                    contentDescription = navLabel
                                                 )
                                             },
                                             label = {
                                                 Text(
-                                                    item.label,
+                                                    navLabel,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )

@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.LocalAppStrings
 import com.example.data.local.ConversationEntity
 import com.example.ui.AppDestination
 import com.example.ui.components.AyBrandLogo
@@ -133,6 +134,7 @@ fun AySidebarDrawer(
     onNavigate: (AppDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     Surface(
         modifier = modifier
             .fillMaxHeight()
@@ -184,57 +186,57 @@ fun AySidebarDrawer(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("New Chat", style = MaterialTheme.typography.labelLarge)
+                Text(strings.newChat, style = MaterialTheme.typography.labelLarge)
             }
 
             Spacer(Modifier.height(16.dp))
 
             DrawerSectionLabel("MAIN")
-            DrawerNavItem(Icons.Outlined.Home, "Home", currentDestination == AppDestination.HOME, "nav_home") {
+            DrawerNavItem(Icons.Outlined.Home, strings.navHome, currentDestination == AppDestination.HOME, "nav_home") {
                 onNavigate(AppDestination.HOME)
             }
-            DrawerNavItem(Icons.Rounded.ChatBubbleOutline, "Chat", currentDestination == AppDestination.CHAT, "nav_chat") {
+            DrawerNavItem(Icons.Rounded.ChatBubbleOutline, strings.navChat, currentDestination == AppDestination.CHAT, "nav_chat") {
                 onNavigate(AppDestination.CHAT)
             }
-            DrawerNavItem(Icons.Outlined.Mic, "Live Voice", currentDestination == AppDestination.VOICE_ORB, "nav_voice_orb") {
+            DrawerNavItem(Icons.Outlined.Mic, strings.navLiveVoice, currentDestination == AppDestination.VOICE_ORB, "nav_voice_orb") {
                 onNavigate(AppDestination.VOICE_ORB)
             }
-            DrawerNavItem(Icons.Rounded.History, "History", currentDestination == AppDestination.HISTORY, "nav_history") {
+            DrawerNavItem(Icons.Rounded.History, strings.navHistory, currentDestination == AppDestination.HISTORY, "nav_history") {
                 onNavigate(AppDestination.HISTORY)
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 10.dp))
 
             DrawerSectionLabel("TOOLS & STUDY")
-            DrawerNavItem(Icons.Outlined.School, "Study Hub", currentDestination == AppDestination.SMART_HUB, "nav_smart_hub") {
+            DrawerNavItem(Icons.Outlined.School, strings.navStudyHub, currentDestination == AppDestination.SMART_HUB, "nav_smart_hub") {
                 onNavigate(AppDestination.SMART_HUB)
             }
-            DrawerNavItem(Icons.Outlined.TaskAlt, "Tasks & Notes", currentDestination == AppDestination.LIFE_MANAGER, "nav_life_manager") {
+            DrawerNavItem(Icons.Outlined.TaskAlt, strings.navTasksNotes, currentDestination == AppDestination.LIFE_MANAGER, "nav_life_manager") {
                 onNavigate(AppDestination.LIFE_MANAGER)
             }
-            DrawerNavItem(Icons.Outlined.Build, "Smart Tools", currentDestination == AppDestination.TOOLS_CENTER, "nav_tools_center") {
+            DrawerNavItem(Icons.Outlined.Build, strings.navSmartTools, currentDestination == AppDestination.TOOLS_CENTER, "nav_tools_center") {
                 onNavigate(AppDestination.TOOLS_CENTER)
             }
-            DrawerNavItem(Icons.Outlined.AutoAwesome, "Image Studio", currentDestination == AppDestination.IMAGE_STUDIO, "nav_image_studio") {
+            DrawerNavItem(Icons.Outlined.AutoAwesome, strings.navImageStudio, currentDestination == AppDestination.IMAGE_STUDIO, "nav_image_studio") {
                 onNavigate(AppDestination.IMAGE_STUDIO)
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 10.dp))
 
             DrawerSectionLabel("PREFERENCES")
-            DrawerNavItem(Icons.Outlined.Memory, "Memory", currentDestination == AppDestination.MEMORY, "nav_memory") {
+            DrawerNavItem(Icons.Outlined.Memory, strings.navMemory, currentDestination == AppDestination.MEMORY, "nav_memory") {
                 onNavigate(AppDestination.MEMORY)
             }
-            DrawerNavItem(Icons.Outlined.Key, "AI Models & API", currentDestination == AppDestination.API_PROVIDERS, "nav_api_providers") {
+            DrawerNavItem(Icons.Outlined.Key, strings.navModelsApi, currentDestination == AppDestination.API_PROVIDERS, "nav_api_providers") {
                 onNavigate(AppDestination.API_PROVIDERS)
             }
-            DrawerNavItem(Icons.Outlined.Security, "Privacy & Backup", currentDestination == AppDestination.PRIVACY_CENTER, "nav_privacy_center") {
+            DrawerNavItem(Icons.Outlined.Security, strings.navPrivacy, currentDestination == AppDestination.PRIVACY_CENTER, "nav_privacy_center") {
                 onNavigate(AppDestination.PRIVACY_CENTER)
             }
-            DrawerNavItem(Icons.Outlined.Settings, "Settings", currentDestination == AppDestination.SETTINGS, "nav_settings") {
+            DrawerNavItem(Icons.Outlined.Settings, strings.navSettings, currentDestination == AppDestination.SETTINGS, "nav_settings") {
                 onNavigate(AppDestination.SETTINGS)
             }
-            DrawerNavItem(Icons.Outlined.Info, "About & Help", currentDestination == AppDestination.ABOUT, "nav_about") {
+            DrawerNavItem(Icons.Outlined.Info, strings.navAbout, currentDestination == AppDestination.ABOUT, "nav_about") {
                 onNavigate(AppDestination.ABOUT)
             }
         }
